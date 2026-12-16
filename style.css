@@ -1,0 +1,69 @@
+* { box-sizing:border-box }
+:root { color-scheme:dark; --accent:#ff6932; --muted:#bfd0db; --panel:rgba(13,31,46,.93) }
+body { margin:0; background:#29455c; font:15px Arial,sans-serif; color:white; font-variant-numeric:tabular-nums }
+#scene { position:fixed; inset:0; width:100%; height:100%; z-index:-1 }
+header,.row,.metrics,.logo,.stats>div,.grade,button { display:flex; align-items:center; gap:8px }
+header,.row,.metrics,.grade,#choose { justify-content:space-between }
+header { margin:24px }
+.logo { font:bold italic 24px Arial; letter-spacing:-1px; color:#10283b; background:#f5fbffed; padding-right:14px; border-radius:11px }
+.logo img { width:40px }
+.logo em { font-weight:400 }
+button,input { font:inherit; accent-color:var(--accent) }
+button { background:#28465b; border:0; padding:12px 17px; font-weight:bold; border-radius:12px; cursor:pointer; color:white; justify-content:center }
+button:hover { filter:brightness(1.23) }
+button:disabled { opacity:.6; cursor:wait }
+button svg,.power svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linejoin:round }
+.panel,#devices,#cinema,dialog,#notice { background:var(--panel); box-shadow:0 6px 24px #07192826; border:1px solid #ffffff26; backdrop-filter:blur(14px) }
+#cinema { margin-left:auto; padding:12px }
+.cinema :is(.logo,.panel,#devices) { display:none }
+.cinema #cinema { opacity:0 }
+.cinema #cinema:hover,.cinema #cinema:focus-visible { opacity:1 }
+.panel { position:fixed; border-radius:18px; color:var(--muted); font-size:13px }
+aside { top:90px; padding:18px 20px }
+.stats { left:24px; width:230px }
+.stats>div { margin-bottom:12px; align-items:baseline }
+.stats span { flex:1 }
+strong,b { color:white }
+strong { font-size:22px }
+.power { border-bottom:1px solid #ffffff26; padding-bottom:10px; font-weight:bold }
+.power svg { width:26px; height:30px; fill:var(--accent); stroke:var(--accent) }
+.power b { font-size:54px; letter-spacing:-2px }
+.stats .manual { display:grid; gap:10px; margin:16px 0 0; padding-top:14px; border-top:1px solid #ffffff26 }
+.manual input { width:100%; margin:0; cursor:pointer }
+.map { width:268px; right:24px }
+#choose { background:transparent; padding:0; width:100%; font-size:19px; text-align:left }
+#name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font-weight:bold; text-transform:uppercase }
+#source { margin-top:6px; font-size:10px; color:#ffd2ac; letter-spacing:.75px }
+#map { width:100%; margin:12px 0; background:radial-gradient(#ffffff26 .85px,transparent 1px) 0 0/13px 13px }
+.grade strong { color:#ff925e }
+#alt { margin-left:auto }
+footer { bottom:24px; left:50%; transform:translateX(-50%); width:min(780px,94vw); overflow:hidden }
+.metrics { padding:16px 24px 8px }
+.metrics small { margin-bottom:4px }
+.primary { background:var(--accent); color:#101c28; font-size:16px; min-width:140px; padding:16px }
+#profile { display:block; height:46px; width:100% }
+dialog { border-radius:20px; padding:26px; width:min(410px,95vw) }
+dialog::backdrop { background:#0e1c2c73; backdrop-filter:blur(4px) }
+dialog form { float:right }
+form button { padding:2px 10px; font-size:24px; background:transparent }
+h2 { margin:0 0 24px }
+p { color:var(--muted); font-size:14px; line-height:1.5; margin:8px 0 20px }
+a { color:white }
+input[type=number] { width:88px; padding:10px; border:0; border-radius:8px; background:#28465b }
+#notice { position:fixed; top:22px; left:50%; transform:translateX(-50%); max-width:50vw; padding:12px; border-radius:10px }
+[role=alert],#notice { color:#ffbe9e }
+#list button { width:100%; justify-content:space-between; margin-bottom:10px }
+.import { display:grid; gap:10px; margin-top:24px }
+[hidden] { display:none!important }
+@media (max-height:650px),(max-width:900px) {
+  header { margin:12px }
+  aside { top:66px; padding:12px }
+  .stats { width:190px; left:12px }
+  .map { width:212px; right:12px }
+  .power b { font-size:34px }
+  .stats>div { margin-bottom:5px }
+  footer { bottom:10px }
+  .metrics { padding:10px 14px }
+  #profile { height:30px }
+}
