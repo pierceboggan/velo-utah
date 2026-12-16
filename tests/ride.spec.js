@@ -1,0 +1,112 @@
+import {test as base,expect} from '@playwright/test'
+
+const test = base.extend({
+  page:async ({page},use) => {
+    const errors = []
+    page.on('pageerror',error => errors.push(error.message))
+    await use(page)
+    expect(errors).toEqual([])
+  }
+})
+
+test.beforeEach(async ({page}) => {
+  await page.goto('/')
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await expect(page.locator('#notice')).toBeHidden()
+})
+
+test('manual ride advances, pauses, and resumes with keyboard controls', async ({page}) => {
+  await page.locator('#power').fill('400')
+  await expect(page.locator('#watts')).toHaveText('400')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#speed')).not.toHaveText('0.0')
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.keyboard.press('h')
+  await expect(page.locator('body')).toHaveClass('cinema')
+  await page.keyboard.press('Space')
+  await expect(page.getByRole('button',{name:'Resume',exact:true})).toBeVisible()
+  await expect(page.locator('body')).not.toHaveClass('cinema')
+  const time = await page.locator('#time').textContent()
+  await page.waitForTimeout(1200)
+  await expect(page.locator('#time')).toHaveText(time)
+  await page.getByRole('button',{name:'Resume',exact:true}).click()
+  await expect(page.locator('#time')).not.toHaveText(time)
+  await page.keyboard.press('h')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('body')).not.toHaveClass('cinema')
+})
+
+test('route selection resets the ride and updates the route map', async ({page}) => {
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  const original = await page.locator('#line').getAttribute('d')
+  await page.locator('#choose').click()
+  await page.getByRole('button',{name:/Kamas Loop/}).click()
+  await expect(page.locator('#name')).toHaveText('Kamas Loop')
+  await expect(page.locator('#time')).toHaveText('00:00')
+  await expect(page.locator('#distance')).toHaveText('0.00')
+  await expect(page.locator('#remaining')).toHaveText('34.02')
+  await expect(page.locator('#line')).not.toHaveAttribute('d',original)
+  await expect(page.getByRole('button',{name:'Start ride',exact:true})).toBeVisible()
+})
+
+test('GPX import accepts elevations and reports invalid tracks without losing the route', async ({page}) => {
+  await page.locator('#choose').click()
+  const upload = content => page.locator('#file').setInputFiles({
+    name:'Test climb.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(content)
+  })
+  await upload('<gpx><trk><trkseg><trkpt lat="40.6" lon="-111.5"/></trkseg></trk></gpx>')
+  await expect(page.locator('#fileError')).toContainText('elevation')
+  await expect(page.locator('#name')).toHaveText('Guardsman Pass')
+  await upload('<gpx><trk><trkseg><trkpt lat="40.6" lon="-111.5"><ele>2000</ele></trkpt><trkpt lat="40.61" lon="-111.5"><ele>2050</ele></trkpt></trkseg></trk></gpx>')
+  await expect(page.locator('#routes')).not.toBeVisible()
+  await expect(page.locator('#name')).toHaveText('Test climb')
+  await expect(page.locator('#source')).toHaveText('GPX track')
+  await expect(page.locator('#grade')).toHaveText('4.5%')
+  await expect(page.locator('#remaining')).toHaveText('0.69')
+})
+
+test('GPX parser rejects malformed, segmented, and out-of-range routes', async ({page}) => {
+  await page.locator('#choose').click()
+  for (const [xml,message] of [
+    ['<gpx>','Choose a valid GPX with one continuous track.'],
+    ['<gpx><trk><trkseg/><trkseg/></trk></gpx>','Choose a valid GPX with one continuous track.'],
+    ['<gpx/>','No route points found.'],
+    ['<gpx><rte><rtept lat="91" lon="0"><ele>100</ele></rtept></rte></gpx>',
+      'Every GPS point needs coordinates and elevation in meters.']
+  ]) {
+    await page.locator('#file').setInputFiles({
+      name:'invalid.gpx',mimeType:'application/gpx+xml',buffer:Buffer.from(xml)
+    })
+    await expect(page.locator('#fileError')).toHaveText(message)
+    await expect(page.locator('#name')).toHaveText('Guardsman Pass')
+  }
+})
+
+test('invalid rider weight blocks starting a ride', async ({page}) => {
+  await page.getByRole('button',{name:'Devices',exact:true}).click()
+  await page.getByRole('spinbutton',{name:'Rider weight (kg)'}).fill('10')
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#settings')).toBeVisible()
+  await expect(page.locator('#kg')).toBeFocused()
+  await expect(page.locator('#time')).toHaveText('00:00')
+})
+
+test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+    await page.locator('#choose').click()
+    await page.getByRole('button',{name:new RegExp(name)}).click()
+    await expect(page.locator('#name')).toHaveText(name)
+    await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  }
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await expect(page.locator('#notice')).toBeHidden()
+})

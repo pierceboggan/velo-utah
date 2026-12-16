@@ -65,6 +65,42 @@ test('routes preserve summit and gain; ride ends exactly at finish', () => {
   assert.throws(() => course([[1,2,3],[2,3]]),/elevation/)
 })
 
+test('course rejects missing, invalid, too short, and too long tracks', () => {
+  for (const points of [undefined,[]]) assert.throws(() => course(points),/No route points/)
+  for (const point of [[0,91,100],[181,0,100],[0,0,NaN],[0,0,-501],[0,0,9001]])
+    assert.throws(() => course([[0,0,100],point]),/coordinates and elevation/)
+  for (const points of [
+    [[0,0,100]],
+    [[0,0,100],[0,.0001,100]],
+    [[0,0,100],[0,5,100]]
+  ]) assert.throws(() => course(points),/between 100 m and 500 km/)
+})
+
+test('duplicate GPS points do not change the course or introduce non-finite samples', () => {
+  const points = [[-111.5,40.6,2000],[-111.5,40.61,2050]]
+  const original = course(points)
+  const duplicated = course([points[0],points[0],points[1],points[1]])
+  assert.equal(duplicated.length,original.length)
+  assert.deepEqual(duplicated.path,original.path)
+  assert.ok(duplicated.path.every(point => Object.values(point).every(Number.isFinite)))
+  assert.ok(Math.abs(duplicated.grade(0)-100*50/original.length)<.001)
+  assert.ok(Math.abs(duplicated.grade(original.length)-100*50/original.length)<.001)
+})
+
+test('physics substeps preserve elapsed time and leave completed rides unchanged', () => {
+  const track = course([[0,0,100],[0,.01,100]])
+  const together = {time:0,distance:0,speed:0}
+  const split = {...together}
+  advance(together,track,200,75,10)
+  for (let i=0;i<100;i++) advance(split,track,200,75,.1)
+  assert.ok(Math.abs(together.distance-split.distance)<1e-8)
+  assert.ok(Math.abs(together.speed-split.speed)<1e-8)
+  assert.ok(Math.abs(together.time-10)<1e-10)
+  const finished = {time:100,distance:track.length,speed:3}
+  advance(finished,track,200,75,5)
+  assert.deepEqual(finished,{time:100,distance:track.length,speed:3})
+})
+
 const view = bytes => new DataView(Uint8Array.from(bytes).buffer)
 test('FTMS optional fields and heart rate widths', () => {
   assert.deepEqual(bikeData(view([126,0,10,0,2,0,171,0,5,0,1,2,3,4,5,44,1])),{cadence:85.5,power:300})
