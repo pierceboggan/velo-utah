@@ -48,8 +48,9 @@ runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyo
 All routes include road coordinates and elevations for offline riding.
 
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`
-are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
+data in `roadside.json`, are available under
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
 elevations in meters. Imported files stay on your device. The simulator smooths
@@ -70,6 +71,13 @@ grass, and rocks are approximations. Pick the time of day under Settings → Lig
 aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
 to regenerate `lidar/`, about 21 MiB.
 
+Snow poles and some guardrails are approximated from the route and lidar terrain;
+they are not a survey of road safety features. Steep slopes near the road use a
+rock material. To refresh the bundled data, run `node scripts/capture-roadside.js`.
+It queries the OpenStreetMap map API for mapped guardrails, traffic signs, road
+tags, bridges and culverts near the built-in routes. The app uses the bundled
+`roadside.json` offline and renders roadside details where lidar is available.
+
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
 the textured 3D capture behind Google Earth, and keeps the rider on the captured
@@ -88,8 +96,9 @@ elevation grid. Building outlines come from
 [UGRC Utah Building Footprints](https://gis.utah.gov/products/sgid/location/building-footprints/),
 derived from Microsoft US Building Footprints and OpenStreetMap contributors,
 and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-Building heights are estimated. The pavement detail follows the GPS centerline,
-with estimated road width.
+Building heights are estimated, and individual facades lack street-level 3D
+detail. The pavement follows the GPS centerline with an estimated road width.
+Captured road tags do not change the pavement.
 
 An outer 3DEP layer extends the bundled landscape to about 15 km from the three
 routes. Its 0.08° tiles use 256 × 256 elevation samples, rendered with fewer
@@ -178,6 +187,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
 | `landscape-grid.js`, `landscape-detail.js` | Outer terrain coverage and distant vegetation and rock silhouettes |
+| `land.js`, `roadside*.js` | Lidar terrain and roadside detail placement |
 | `terrain.js` | Coarse elevation samples for the fallback skyline |
 | `vite.config.js`, `sw.js` | Production build and offline asset caching |
 | `*.test.js`, `tests/` | Unit tests and production-browser smoke tests |
