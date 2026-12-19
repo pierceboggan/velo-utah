@@ -68,7 +68,7 @@ test('GPX import accepts elevations and reports invalid tracks without losing th
 })
 
 test('GPX outside the scenery region uses the procedural view', async ({page}) => {
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   await page.locator('#choose').click()
   await page.locator('#file').setInputFiles({
     name:'Out of region.gpx',mimeType:'application/gpx+xml',
@@ -111,7 +111,7 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
