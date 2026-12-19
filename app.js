@@ -3,6 +3,7 @@ import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
+import {createCompanions} from './companions.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -19,7 +20,12 @@ function createWorld() {
   }
 }
 const draw = createWorld()
+// Recording integration supplies readLastCompletedTrace here and selected.key to select().
+const traceSource = {}
+const companions = createCompanions(traceSource)
+const traceSourceAvailable = !!traceSource.readLastCompletedTrace
 let track, ride, running = false, project
+let selection = 0, traceAvailable = false, started = false
 let resistance, lastGrade, lastWrite = 0, writing = false
 const devices = {}
 const readings = {}
@@ -60,14 +66,37 @@ function marker(id,d) {
 
 function reset() {
   ride = {distance:0,time:0,speed:0}
+  started = false
+  companions.start({})
+  companionControls(false)
   text('ride','Start ride')
   message('')
 }
 
+function companionControls(locked) {
+  $('paceEnabled').disabled = locked
+  $('paceTarget').disabled = locked || !$('paceEnabled').checked
+  $('pastEnabled').disabled = locked || !traceAvailable
+}
+
 function select(route, imported) {
   pause()
-  reset()
   track = imported ?? course(route.points)
+  traceAvailable = false
+  $('pastEnabled').checked = false
+  reset()
+  const selected = ++selection
+  text('pastStatus',traceSourceAvailable ? 'Checking for a completed ride...' : 'Past rides will be available when recording is connected.')
+  companions.select(track.points,track.length).then(available => {
+    if (selected !== selection) return
+    traceAvailable = available
+    text('pastStatus',available ? 'Last completed ride available for this route.' :
+      traceSourceAvailable ? 'No completed ride for this route yet.' : 'Past rides will be available when recording is connected.')
+    companionControls(started && ride.distance < track.length)
+  }).catch(error => {
+    if (selected !== selection) return
+    text('pastStatus',`Could not load past ride: ${error.message}`)
+  })
   text('name',route.name)
   text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
   chart()
@@ -103,6 +132,7 @@ $('devices').onclick = () => {
   text('error','')
   $('settings').showModal()
 }
+$('paceEnabled').onchange = () => companionControls(started && ride.distance < track.length)
 
 function clearControl() {
   resistance = null
@@ -234,6 +264,17 @@ $('ride').onclick = () => {
     return
   }
   if (ride.distance >= track.length) reset()
+  if (!started) {
+    if ($('paceEnabled').checked && !$('paceTarget').checkValidity()) {
+      $('settings').showModal()
+      $('paceTarget').reportValidity()
+      return
+    }
+    companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
+      kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
+    started = true
+    companionControls(true)
+  }
   running = true
   message('')
   text('ride','Pause')
@@ -263,15 +304,27 @@ function frame(now) {
     message('Waiting for trainer power. Pedal, then resume.')
   }
   if (running) {
+    const previousTime = ride.time
     advance(ride,track,watts,$('kg').valueAsNumber,dt)
+    companions.step(track,ride.time-previousTime)
     if (ride.distance >= track.length) {
       pause()
       ride.speed = 0
       text('ride','Ride again')
       message(`Finished in ${formatTime(ride.time)}`)
+      companionControls(false)
     }
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
+  const positions = companions.positions(ride.time)
+  for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
+    const distance = positions[kind]
+    $(kind+'Gap').hidden = distance === null
+    if (distance !== null) {
+      const gap = Math.round(distance-d)
+      text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+    }
+  }
   if (running && resistance && !writing && now-lastWrite >= 1000 && Math.abs(lastGrade-grade) >= .2)
     setGrade(grade)
   text('watts',watts ?? '--')
@@ -286,7 +339,7 @@ function frame(now) {
   text('grade',grade.toFixed(1)+'%')
   marker('location',d)
   $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
-  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'))
+  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
   requestAnimationFrame(frame)
 }
 select(routes[0])
