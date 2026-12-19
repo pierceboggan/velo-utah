@@ -22,6 +22,16 @@ test('capture retains relevant tags, geometry and unique OSM IDs',() => {
   assert.throws(() => normalizeRoadside([{type:'node',id:4,lat:0,tags:{traffic_sign:'yes'}}]),/Invalid OSM geometry/)
 })
 
+test('capture classifies and retains the OSM culvert tag',() => {
+  const road = {type:'way',id:20,tags:{highway:'secondary',culvert:'yes'},geometry:[{lon:0,lat:0},{lon:1,lat:0}]}
+  const stream = {type:'way',id:21,tags:{waterway:'stream',tunnel:'culvert'},geometry:[{lon:0,lat:1},{lon:0,lat:-1}]}
+  const [a,b] = normalizeRoadside([road,stream])
+  assert.deepEqual(a.kinds,['road','culvert'])
+  assert.equal(a.tags.culvert,'yes')
+  assert.deepEqual(b.kinds,['culvert'])
+  assert.deepEqual(normalizeRoadside([{...road,tags:{highway:'track',culvert:'no'}}])[0].kinds,['road'])
+})
+
 test('capture resolves full way geometry and rejects incomplete map responses',() => {
   const way = {type:'way',id:10,nodes:[1,2],tags:{barrier:'guard_rail'}}
   const nodes = [{type:'node',id:1,lon:-111,lat:40},{type:'node',id:2,lon:-111,lat:41}]
