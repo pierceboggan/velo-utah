@@ -2,6 +2,7 @@ import * as T from 'three'
 import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
+import {tileStream} from './lidar-stream.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -86,9 +87,13 @@ export function ringFade(material,uniforms,inside) {
 export function land(invalidate,fallback) {
   if (!hasLand) return
   const group = new T.Group()
-  const tiles = new Map()
   const uniforms = {ringCenter:{value:new T.Vector2()},ringRadius:{value:0}}
   let track, center, version = 0, built = -1
+  const stream = tileStream(files,fetchTile,relevant => {
+    if (relevant) version++
+    invalidate()
+  })
+  const tiles = stream.tiles
 
   const toMercator = (x,z) => {
     const {lon,lat} = track.unproject(x,z)
@@ -170,7 +175,9 @@ export function land(invalidate,fallback) {
     }
   }
 
-  function rebuild(d) {
+  function prepare(d,center) {
+    const positions = new Float32Array(verts*verts*3)
+    const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
     const sx = (mx1-mx0)/(verts-1), sy = (my1-my0)/(verts-1)
@@ -203,16 +210,12 @@ export function land(invalidate,fallback) {
       }
       canopyAttr[j*verts+i] = Math.min(1,1.6*sum/n)
     }
-    geometry.attributes.position.needsUpdate = true
-    geometry.attributes.road.needsUpdate = true
-    geometry.attributes.canopy.needsUpdate = true
-    geometry.computeVertexNormals()
-    uniforms.ringCenter.value.set(center.x,center.z)
-    uniforms.ringRadius.value = covered ? landRadius : 0
+    const draft = new T.BufferGeometry()
+    draft.setIndex(geometry.index)
+    draft.setAttribute('position',new T.BufferAttribute(positions,3))
+    draft.computeVertexNormals()
 
     // Pavement ribbon draped across the true lidar cross-slope.
-    road?.geometry.dispose()
-    road?.removeFromParent()
     const ribbon = [], uv = [], idx = []
     const across = [-1,-.5,0,.5,1]
     const first = Math.max(0,d-size*.6), last = Math.min(track.length,d+size*.6)
@@ -239,9 +242,6 @@ export function land(invalidate,fallback) {
     roadGeometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
     roadGeometry.setIndex(idx)
     roadGeometry.computeVertexNormals()
-    road = new T.Mesh(roadGeometry,roadMaterial)
-    road.receiveShadow = true
-    group.add(road)
 
     const trees = []
     for (const {data:tile,tx,ty} of tiles.values()) {
@@ -259,10 +259,9 @@ export function land(invalidate,fallback) {
       }
     }
     trees.sort((a,b) => a.far-b.far)
-    woods.set(trees.slice(0,maxTrees))
 
     const spots = []
-    const normals = geometry.attributes.normal
+    const normals = draft.attributes.normal
     const ci = Math.round(size/2/step)
     const span = Math.ceil(coverRadius/step)
     for (let j=ci-span;j<=ci+span;j++) for (let i=ci-span;i<=ci+span;i++) {
@@ -274,52 +273,57 @@ export function land(invalidate,fallback) {
         canopy:canopyAttr[k],road:roadAttr[k],
         seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
     }
-    scatter.set(spots)
-    built = version
+    return {track,version,center,positions,roadAttr,canopyAttr,normals:normals.array,
+      roadGeometry,trees:trees.slice(0,maxTrees),spots,covered}
+  }
+
+  function commit(next) {
+    if (next.track!==track || next.version!==version) {
+      next.roadGeometry.dispose()
+      return false
+    }
+    positions.set(next.positions)
+    roadAttr.set(next.roadAttr)
+    canopyAttr.set(next.canopyAttr)
+    if (!geometry.attributes.normal) geometry.setAttribute('normal',new T.BufferAttribute(next.normals,3))
+    else geometry.attributes.normal.array.set(next.normals)
+    for (const name of ['position','normal','road','canopy']) geometry.attributes[name].needsUpdate = true
+    road?.geometry.dispose()
+    road?.removeFromParent()
+    road = new T.Mesh(next.roadGeometry,roadMaterial)
+    road.receiveShadow = true
+    group.add(road)
+    woods.set(next.trees)
+    scatter.set(next.spots)
+    center = next.center
+    uniforms.ringCenter.value.set(center.x,center.z)
+    uniforms.ringRadius.value = next.covered ? landRadius : 0
+    built = next.version
     invalidate()
+    return true
   }
 
   function update(course,x,z,d) {
     if (course!==track) {
-      for (const tile of tiles.values()) tile.controller?.abort()
-      tiles.clear()
+      stream.clear()
       track = course
       center = undefined
+      built = -1
+      uniforms.ringRadius.value = 0
       version++
     }
     const [mx,my] = toMercator(x,z)
-    const pad = size*.9
-    for (let tx=Math.floor((mx-pad)/tileMeters);tx<=Math.floor((mx+pad)/tileMeters);tx++)
-      for (let ty=Math.floor((my-pad)/tileMeters);ty<=Math.floor((my+pad)/tileMeters);ty++) {
-        const key = `${tx}_${ty}`, url = files.get(key)
-        if (!url || tiles.has(key)) continue
-        const tile = {tx,ty,controller:new AbortController()}
-        tiles.set(key,tile)
-        fetchTile(url,tile.controller.signal).then(result => {
-          tile.data = result
-          tile.controller = undefined
-          version++
-          invalidate()
-        }).catch(error => {
-          if (!tile.controller?.signal.aborted) console.warn(`Unable to load lidar ${key}`,error)
-        })
-      }
-    for (const [key,tile] of tiles) {
-      if (Math.max(Math.abs((tile.tx+.5)*tileMeters-mx),Math.abs((tile.ty+.5)*tileMeters-my))>pad*1.6) {
-        tile.controller?.abort()
-        tiles.delete(key)
-      }
-    }
+    stream.update(course,d)
     if (![...tiles.values()].some(tile => tile.data)) return
     const moved = !center || Math.hypot(center.x-x,center.z-z)>30
     // Rebuild when the rider moves on, or when tiles arrive (at most once every few frames).
     if (moved || built!==version && performance.now()-(update.last ?? 0)>400) {
-      center = {x,z,y:groundAt(mx,my) ?? fallback(x,z)}
       update.last = performance.now()
-      rebuild(d)
+      commit(prepare(d,{x,z,y:groundAt(mx,my) ?? fallback(x,z)}))
     }
   }
 
-  return {group,update,ground,uniforms,
-    covers:(x,z) => track!==undefined && groundAt(...toMercator(x,z))!==undefined}
+  return {group,update,ground,uniforms,prepare,commit,
+    covers:(x,z) => built>=0 && center!==undefined && Math.hypot(center.x-x,center.z-z)<landRadius-40 &&
+      groundAt(...toMercator(x,z))!==undefined}
 }
