@@ -290,6 +290,7 @@ export function land(invalidate,fallback) {
     if (course!==track) {
       for (const tile of tiles.values()) tile.controller?.abort()
       tiles.clear()
+      roadsideDetails.clear()
       track = course
       center = undefined
       version++

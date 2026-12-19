@@ -48,8 +48,8 @@ runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyo
 All routes include road coordinates and elevations for offline riding.
 
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`, and any roadside
-data captured in `roadside.json`, are available under
+The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
+data in `roadside.json`, are available under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
@@ -73,11 +73,10 @@ to regenerate `lidar/`, about 21 MiB.
 
 Snow poles and some guardrails are approximated from the route and lidar terrain;
 they are not a survey of road safety features. Steep slopes near the road use a
-rock material. The optional `node scripts/capture-roadside.js` capture queries
-OpenStreetMap for mapped guardrails, traffic signs, road tags, bridges and
-culverts, and writes `roadside.json` for offline use. The capture requires
-access to Overpass. This checkout does not yet include that captured asset, so
-mapped features will appear only after the capture succeeds and the app is rebuilt.
+rock material. To refresh the bundled data, run `node scripts/capture-roadside.js`.
+It queries the OpenStreetMap map API for mapped guardrails, traffic signs, road
+tags, bridges and culverts near the built-in routes. The app uses the bundled
+`roadside.json` offline and renders roadside details where lidar is available.
 
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),

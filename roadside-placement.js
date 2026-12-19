@@ -1,7 +1,7 @@
-const segmentDistance = (p,a,b) => {
+export const segmentDistanceSquared = (p,a,b) => {
   const dx = b.x-a.x, dz = b.z-a.z
   const t = Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.z-a.z)*dz)/(dx*dx+dz*dz || 1)))
-  return Math.hypot(p.x-a.x-t*dx,p.z-a.z-t*dz)
+  return (p.x-a.x-t*dx)**2+(p.z-a.z-t*dz)**2
 }
 
 export function mappedRoadside(features,track,center,radius,ground) {
@@ -12,11 +12,11 @@ export function mappedRoadside(features,track,center,radius,ground) {
     if (feature.kinds.includes('guardrail')) {
       for (let i=1;i<points.length;i++) {
         const a = points[i-1], b = points[i], length = Math.hypot(b.x-a.x,b.z-a.z)
-        const count = Math.max(1,Math.ceil(length/4))
+        const count = Math.ceil(length/4)
         for (let j=0;j<count;j++) {
           const p = t => ({x:a.x+(b.x-a.x)*t,z:a.z+(b.z-a.z)*t})
           const start = p(j/count), end = p((j+1)/count)
-          if (segmentDistance(center,start,end)>radius) continue
+          if (segmentDistanceSquared(center,start,end)>radius**2) continue
           const y0 = ground(start.x,start.z), y1 = ground(end.x,end.z)
           if (y0!==undefined && y1!==undefined) rails.push({a:{...start,y:y0},b:{...end,y:y1},mapped:true})
         }
@@ -47,14 +47,15 @@ export function inferredRoadside(track,d,radius,ground,mappedRails) {
     if (p) poles.push(p)
   }
   for (const side of [-1,1]) for (let s=Math.ceil(low/4)*4;s+4<=high;s+=4) {
+    if (s<4 || s+8>track.length) continue
     const sample = t => {
       const near = position(t,side,4.5), far = position(t,side,10)
       return near && far && near.y-far.y>=2.5 ? near : undefined
     }
-    const a = sample(s), b = sample(s+4), before = sample(Math.max(0,s-4)), after = sample(Math.min(track.length,s+8))
+    const a = sample(s), b = sample(s+4), before = sample(s-4), after = sample(s+8)
     if (!a || !b || !before || !after) continue
     const midpoint = {x:(a.x+b.x)/2,z:(a.z+b.z)/2}
-    if (mappedRails.some(rail => segmentDistance(midpoint,rail.a,rail.b)<8)) continue
+    if (mappedRails.some(rail => segmentDistanceSquared(midpoint,rail.a,rail.b)<4**2)) continue
     rails.push({a,b,mapped:false})
   }
   return {rails,poles}

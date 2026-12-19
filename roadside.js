@@ -1,9 +1,6 @@
 import * as T from 'three'
 import {mappedRoadside,inferredRoadside} from './roadside-placement.js'
-
-const assets = import.meta.glob('./roadside.json',{eager:true,import:'default'})
-const data = assets['./roadside.json']
-if (!data) console.warn('OSM roadside data is missing; run node scripts/capture-roadside.js to capture it.')
+import data from './roadside.json'
 
 export function roadside() {
   const group = new T.Group()
@@ -36,12 +33,16 @@ export function roadside() {
     mesh.computeBoundingSphere()
     group.add(mesh)
   }
-  function update(track,d,center,radius,ground) {
-    for (const mesh of [...group.children]) {
-      group.remove(mesh)
+  function clear() {
+    while (group.children.length) {
+      const mesh = group.children.at(-1)
+      mesh.removeFromParent()
       mesh.dispose()
     }
-    const mapped = mappedRoadside(data?.features ?? [],track,center,radius,ground)
+  }
+  function update(track,d,center,radius,ground) {
+    clear()
+    const mapped = mappedRoadside(data.features,track,center,radius,ground)
     const inferred = inferredRoadside(track,d,radius,ground,mapped.rails)
     const inside = p => Math.hypot(p.x-center.x,p.z-center.z)<=radius
     const rails = [...mapped.rails,...inferred.rails].filter(rail => inside(rail.a) || inside(rail.b))
@@ -77,5 +78,5 @@ export function roadside() {
       o.rotation.y = Math.atan2(nearest.x-p.x,nearest.z-p.z)
     })
   }
-  return {group,update}
+  return {group,update,clear}
 }
