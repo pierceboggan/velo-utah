@@ -1,0 +1,49 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {normalizeRoadside} from './roadside-data.js'
+import {mappedRoadside,inferredRoadside} from './roadside-placement.js'
+
+const track = {
+  length:120,
+  at:d => ({x:d,z:0}),
+  project:(lon,lat) => ({x:lon,z:lat})
+}
+
+test('capture retains relevant tags, geometry and unique OSM IDs',() => {
+  const rail = {type:'way',id:10,tags:{barrier:'guard_rail',name:'Rail',unused:'x'},
+    geometry:[{lon:0,lat:5},{lon:8,lat:5}]}
+  const sign = {type:'node',id:10,lon:12,lat:5,tags:{traffic_sign:'US:W1-2'}}
+  const road = {type:'way',id:11,tags:{highway:'secondary',lanes:'2',width:'7',surface:'asphalt',bridge:'yes'},
+    geometry:[{lon:0,lat:0},{lon:10,lat:0}]}
+  const result = normalizeRoadside([rail,sign,road,rail])
+  assert.equal(result.length,3)
+  assert.deepEqual(result.find(x => x.type==='way' && x.id===10).tags,{barrier:'guard_rail',name:'Rail'})
+  assert.deepEqual(result.find(x => x.id===11).kinds,['road'])
+  assert.throws(() => normalizeRoadside([{type:'node',id:4,lat:0,tags:{traffic_sign:'yes'}}]),/Invalid OSM geometry/)
+})
+
+test('mapped features are clipped to the window and require lidar heights',() => {
+  const features = normalizeRoadside([
+    {type:'way',id:1,tags:{barrier:'guard_rail'},geometry:[{lon:0,lat:5},{lon:20,lat:5}]},
+    {type:'node',id:2,lon:8,lat:6,tags:{traffic_sign:'stop'}},
+    {type:'node',id:3,lon:90,lat:6,tags:{traffic_sign:'stop'}}
+  ])
+  const mapped = mappedRoadside(features,track,{x:10,z:0},12,(x) => x<12 ? 100 : undefined)
+  assert.equal(mapped.rails.length,2)
+  assert.equal(mapped.signs.length,1)
+  assert.equal(mapped.signs[0].y,100)
+  assert.ok(mapped.rails.every(rail => rail.mapped))
+})
+
+test('inference requires sustained drop-offs and suppresses mapped overlap',() => {
+  const ground = (x,z) => z>=9 ? 97 : 100
+  const result = inferredRoadside(track,60,30,ground,[])
+  assert.ok(result.rails.length>0)
+  assert.ok(result.rails.every(rail => rail.a.z>0))
+  assert.deepEqual(result,inferredRoadside(track,60,30,ground,[]))
+  const suppressed = inferredRoadside(track,60,30,ground,[{a:{x:0,z:4.5},b:{x:120,z:4.5}}])
+  assert.equal(suppressed.rails.length,0)
+  assert.equal(inferredRoadside(track,60,30,() => 100,[]).rails.length,0)
+  assert.equal(inferredRoadside(track,60,30,(x,z) => z>=9 ? undefined : 100,[]).rails.length,0)
+  assert.equal(inferredRoadside(track,60,30,() => undefined,[]).poles.length,0)
+})
