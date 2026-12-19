@@ -1,40 +1,23 @@
 import * as T from 'three'
 import buildings from './buildings.json' with {type:'json'}
-import {gridSize, sceneryRadius, tileBounds, tileElevation, tileNormals, tileSize} from './scenery-grid.js'
+import {distantIndices, gridSize, sceneryRadius, tileBounds, tileElevation, tileNormals, tileSize} from './scenery-grid.js'
+import {
+  decodeLandscape, landscapeBounds, landscapeGrid, landscapeParent, landscapeRadius,
+  projectBounds, tileDistance, tilesPerSide
+} from './landscape-grid.js'
+import {landscapeDetails} from './landscape-detail.js'
 
-const assets = Object.entries(import.meta.glob('./scenery/*.bin',{
+const assets = Object.entries(import.meta.glob(['./scenery/*.bin','./landscape/*.bin'],{
   eager:true,import:'default',query:'?url&no-inline'
 })).map(([path,url]) => {
-  const key = path.slice('./scenery/'.length,-4)
+  const key = path.slice(path.lastIndexOf('/')+1,-4)
   const [i,j] = key.split('_').map(Number)
-  return {bounds:tileBounds(i,j),url,footprints:buildings[key]}
+  return {i,j,key,url,outer:path.startsWith('./landscape/')}
 })
 
-function distantIndices() {
-  const end = gridSize-1, indices = []
-  for (let z=0;z<end;z+=4) for (let x=0;x<end;x+=4) {
-    const r = Math.min(end,x+4), b = Math.min(end,z+4)
-    const nw = z*gridSize+x, ne = z*gridSize+r, sw = b*gridSize+x, se = b*gridSize+r
-    if (x>0 && z>0 && r<end && b<end) {
-      indices.push(nw,sw,ne,ne,sw,se)
-      continue
-    }
-    // Keep every sample on tile borders so near and distant tiles meet.
-    const perimeter = [nw]
-    if (x===0) for (let row=z+1;row<b;row++) perimeter.push(row*gridSize)
-    perimeter.push(sw)
-    if (b===end) for (let col=x+1;col<r;col++) perimeter.push(b*gridSize+col)
-    perimeter.push(se)
-    if (r===end) for (let row=b-1;row>z;row--) perimeter.push(row*gridSize+r)
-    perimeter.push(ne)
-    if (z===0) for (let col=r-1;col>x;col--) perimeter.push(col)
-    const center = Math.floor((z+b)/2)*gridSize+Math.floor((x+r)/2)
-    for (let i=0;i<perimeter.length;i++) indices.push(center,perimeter[i],perimeter[(i+1)%perimeter.length])
-  }
-  return indices
-}
-
-const distantTriangles = distantIndices()
+const distantTriangles = distantIndices(gridSize,4)
+const landscapeTriangles = distantIndices(landscapeGrid,2)
+const horizonTriangles = distantIndices(landscapeGrid,4)
 const detailRadius = 500
 
 function buildingMesh(tile,heights,texture) {
@@ -90,20 +73,67 @@ function terrainMaterial(texture,light) {
       .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;\nuniform vec3 terrainLight;')
       .replace('#include <map_fragment>',`#include <map_fragment>
         float slopeLight = dot(normalize(terrainNormal),terrainLight)-terrainLight.y;
-        diffuseColor.rgb *= 1.0+clamp(slopeLight*.28,-.2,.2);`)
+        diffuseColor.rgb *= 1.0+clamp(slopeLight*.40,-.26,.24);`)
   }
   return material
 }
 
-async function loadTile(tile,signal,light) {
+function landscapeFade(material,tile,center,terrain=false) {
+  const {outer,parent} = tile
+  if (!outer && !parent) return
+  const previous = material.onBeforeCompile
+  material.userData.cacheKey = `${material.userData.cacheKey ?? ''}:${outer?'outer':'inner'}`
+  material.customProgramCacheKey = () => material.userData.cacheKey
+  material.onBeforeCompile = (shader,renderer) => {
+    previous.call(material,shader,renderer)
+    shader.uniforms.landscapeCenter = center
+    shader.uniforms.landscapeReady = parent?.ready
+    shader.uniforms.landscapeBounds = tile.boundsUniform
+    shader.uniforms.landscapeCoverage = tile.coverage
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>','#include <common>\nvarying vec2 landscapeXZ;')
+      .replace('#include <project_vertex>',`#include <project_vertex>
+        #ifdef USE_INSTANCING
+          landscapeXZ = (modelMatrix*instanceMatrix[3]).xz;
+        #else
+          landscapeXZ = (modelMatrix*vec4(transformed,1.)).xz;
+        #endif`)
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>',`#include <common>
+        varying vec2 landscapeXZ;
+        uniform vec2 landscapeCenter;
+        ${outer ? `uniform vec4 landscapeBounds;
+                   uniform float landscapeCoverage[${tilesPerSide**2}];` : 'uniform float landscapeReady;'}`)
+      .replace('void main() {',`void main() {
+        float distanceFromRide = distance(landscapeXZ,landscapeCenter);
+        float handoff = smoothstep(3350.,4400.,distanceFromRide);
+        float landscapeDither = fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))));
+        ${outer ? `
+          vec2 uv = (landscapeXZ-landscapeBounds.xy)/landscapeBounds.zw;
+          ivec2 cell = ivec2(clamp(floor(uv*${tilesPerSide}.),0.,${tilesPerSide-1}.));
+          bool innerLoaded = landscapeCoverage[cell.y*${tilesPerSide}+cell.x]>0.;
+          if (innerLoaded && landscapeDither>=handoff) discard;
+        ` : terrain ? '' : 'if (landscapeReady>0. && landscapeDither<handoff) discard;'}`)
+    if (terrain) shader.fragmentShader = shader.fragmentShader
+      .replace('#include <dithering_fragment>',`#include <dithering_fragment>
+        if (landscapeReady>0.) gl_FragColor.a = 1.-handoff;`)
+  }
+}
+
+async function loadTile(tile,signal,light,center) {
   const response = await fetch(tile.url,{signal})
   if (!response.ok) throw Error(`HTTP ${response.status}`)
   const data = await response.arrayBuffer()
-  const count = gridSize**2
-  if (data.byteLength<=2*count) throw Error('Incomplete scenery tile')
-  const heights = new Uint16Array(count), view = new DataView(data)
-  for (let i=0;i<count;i++) heights[i] = view.getUint16(2*i,true)
-  const image = await createImageBitmap(new Blob([data.slice(2*count)],{type:'image/jpeg'}),{
+  const size = tile.outer ? landscapeGrid : gridSize, count = size**2
+  let heights, mask, photo
+  if (tile.outer) ({heights,mask,photo} = decodeLandscape(data))
+  else {
+    if (data.byteLength<=2*count) throw Error('Incomplete scenery tile')
+    const view = new DataView(data)
+    heights = Uint16Array.from({length:count},(_,i) => view.getUint16(i*2,true))
+    photo = new Uint8Array(data,2*count)
+  }
+  const image = await createImageBitmap(new Blob([photo],{type:'image/jpeg'}),{
     imageOrientation:'flipY'
   })
   if (signal.aborted) {
@@ -115,33 +145,96 @@ async function loadTile(tile,signal,light) {
   texture.anisotropy = 8
   texture.needsUpdate = true
   const {west,north,width,depth} = tile
-  const geometry = new T.PlaneGeometry(width,depth,gridSize-1,gridSize-1)
+  const geometry = new T.PlaneGeometry(width,depth,size-1,size-1)
   geometry.rotateX(-Math.PI/2)
   const positions = geometry.attributes.position
   for (let i=0;i<count;i++) positions.setY(i,heights[i]*.1)
-  geometry.setAttribute('normal',new T.BufferAttribute(tileNormals(heights,width,depth),3))
+  geometry.setAttribute('normal',new T.BufferAttribute(tileNormals(heights,width,depth,size),3))
   const distant = new T.BufferGeometry()
   distant.setAttribute('position',positions)
   distant.setAttribute('uv',geometry.attributes.uv)
   distant.setAttribute('normal',geometry.attributes.normal)
-  distant.setIndex(distantTriangles)
-  const mesh = new T.Mesh(tile.distance<detailRadius ? geometry : distant,terrainMaterial(texture,light))
+  distant.setIndex(tile.outer ? horizonTriangles : distantTriangles)
+  if (tile.outer) geometry.setIndex(landscapeTriangles)
+  const mesh = new T.Mesh(geometry,terrainMaterial(texture,light))
+  // The coarse mesh fills the fine mesh's screen-space gaps, even where their slopes differ.
+  mesh.material.stencilWrite = true
+  mesh.material.stencilRef = 1
+  if (tile.outer) {
+    mesh.material.stencilFunc = T.NotEqualStencilFunc
+    mesh.renderOrder = 10
+  } else {
+    mesh.material.stencilZPass = T.ReplaceStencilOp
+    mesh.material.alphaToCoverage = true
+    landscapeFade(mesh.material,tile,center,true)
+  }
   mesh.position.set(west+width/2,0,north+depth/2)
-  if (tile.footprints) mesh.add(buildingMesh(tile,heights,texture))
-  return {mesh,heights,geometry,distant}
+  if (tile.footprints) {
+    const building = buildingMesh(tile,heights,texture)
+    landscapeFade(building.material,tile,center)
+    mesh.add(building)
+  }
+  return {mesh,heights,mask,geometry,distant}
 }
 
 export function scenery(scene,invalidate) {
   const group = new T.Group()
   const light = {value:new T.Vector3(0,1,0)}
+  const center = {value:new T.Vector2()}
   scene.add(group)
-  let track, tiles = []
+  let track, tiles = [], outer = new Map(), queue = [], active = 0
+
+  function clearBatch(meshes) {
+    for (const mesh of meshes ?? []) {
+      mesh.removeFromParent()
+      mesh.dispose()
+      mesh.material.dispose()
+    }
+  }
+
+  function clearDetails(tile) {
+    clearBatch(tile.details)
+    clearBatch(tile.dense)
+    tile.details = tile.dense = undefined
+  }
+
+  function addDetails(tile) {
+    const parent = tile.outer ? tile : tile.parent
+    if (!tile.mesh || !parent?.mask) return
+    function batch(size,dense) {
+      const meshes = landscapeDetails(tile,parent,size,dense)
+      for (const mesh of meshes) {
+        landscapeFade(mesh.material,tile,center)
+        tile.mesh.add(mesh)
+      }
+      return meshes
+    }
+    tile.details ??= batch(tile.outer ? landscapeGrid : gridSize)
+    if (!tile.outer) {
+      if (tile.mesh.geometry===tile.geometry) tile.dense ??= batch(gridSize,true)
+      else if (tile.dense) {
+        clearBatch(tile.dense)
+        tile.dense = undefined
+      }
+    }
+  }
+
+  function selectGeometry(tile) {
+    if (!tile.mesh) return
+    tile.mesh.geometry = tile.distance<(tile.outer ? 7500 : detailRadius) ? tile.geometry : tile.distant
+    addDetails(tile)
+  }
 
   function release(tile) {
     tile.controller?.abort()
     tile.controller = undefined
     const {mesh} = tile
     if (!mesh) return
+    clearDetails(tile)
+    if (tile.outer) {
+      tile.ready.value = 0
+      tile.children.forEach(clearDetails)
+    } else if (tile.parent) tile.parent.coverage.value[tile.index] = 0
     group.remove(mesh)
     mesh.material.map.dispose()
     mesh.material.map.image.close()
@@ -152,40 +245,76 @@ export function scenery(scene,invalidate) {
       obj.geometry.dispose()
       obj.material.dispose()
     }
-    tile.mesh = tile.heights = tile.geometry = tile.distant = undefined
+    tile.mesh = tile.heights = tile.mask = tile.geometry = tile.distant = undefined
+  }
+
+  async function load(tile) {
+    const controller = new AbortController()
+    tile.controller = controller
+    try {
+      const result = await loadTile(tile,controller.signal,light,center)
+      if (!result) return
+      Object.assign(tile,result)
+      selectGeometry(tile)
+      group.add(tile.mesh)
+      if (tile.outer) {
+        tile.ready.value = 1
+        tile.children.forEach(addDetails)
+      } else if (tile.parent) tile.parent.coverage.value[tile.index] = 1
+      invalidate()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        release(tile)
+        tile.controller = controller
+        console.warn(`Unable to load aerial scenery ${tile.url}`,error)
+      }
+    }
+  }
+
+  function pump() {
+    while (active<4 && queue.length) {
+      const tile = queue.shift()
+      active++
+      load(tile).finally(() => {
+        active--
+        pump()
+      })
+    }
   }
 
   function update(course,x,z) {
     if (course!==track) {
       tiles.forEach(release)
+      outer.forEach(release)
       track = course
-      tiles = assets.map(({bounds:[w,s,e,n],url,footprints}) => {
-        const nw = track.project(w,n), se = track.project(e,s)
-        return {url,footprints,west:nw.x,north:nw.z,width:se.x-nw.x,depth:se.z-nw.z}
+      outer = new Map(assets.filter(asset => asset.outer).map(({i,j,key,url}) => {
+        const bounds = projectBounds(track,landscapeBounds(i,j))
+        const {west,north,width,depth} = bounds
+        return [key,{...bounds,url,outer:true,children:[],ready:{value:0},
+          coverage:{value:new Float32Array(tilesPerSide**2)},
+          boundsUniform:{value:new T.Vector4(west,north,width,depth)}}]
+      }))
+      tiles = assets.filter(asset => !asset.outer).map(({i,j,key,url}) => {
+        const {key:parentKey,index} = landscapeParent(i,j)
+        const parent = outer.get(parentKey)
+        const tile = {...projectBounds(track,tileBounds(i,j)),url,footprints:buildings[key],parent,index}
+        parent?.children.push(tile)
+        return tile
       })
     }
-    const needed = []
-    for (const tile of tiles) {
-      const {west,north,width,depth} = tile
-      const distance = Math.hypot(Math.max(west-x,0,x-west-width),Math.max(north-z,0,z-north-depth))
-      tile.distance = distance
-      if (distance>sceneryRadius+500) release(tile)
-      if (tile.mesh) tile.mesh.geometry = distance<detailRadius ? tile.geometry : tile.distant
-      if (distance<=sceneryRadius && !tile.controller) needed.push({tile,distance})
+    function needed(collection,radius) {
+      const result = []
+      for (const tile of collection) {
+        tile.distance = tileDistance(tile,x,z)
+        if (tile.distance>radius+500) release(tile)
+        selectGeometry(tile)
+        if (tile.distance<=radius && !tile.controller) result.push(tile)
+      }
+      return result.sort((a,b) => a.distance-b.distance)
     }
-    needed.sort((a,b) => a.distance-b.distance)
-    for (const {tile} of needed) {
-      const controller = new AbortController()
-      tile.controller = controller
-      loadTile(tile,controller.signal,light).then(result => {
-        if (!result) return
-        Object.assign(tile,result)
-        group.add(tile.mesh)
-        invalidate()
-      }).catch(error => {
-        if (!controller.signal.aborted) console.warn(`Unable to load aerial scenery ${tile.url}`,error)
-      })
-    }
+    for (const tile of needed(tiles,sceneryRadius)) load(tile)
+    queue = needed(outer.values(),landscapeRadius)
+    pump()
   }
 
   function elevation(x,z) {
@@ -200,5 +329,5 @@ export function scenery(scene,invalidate) {
     light.value.subVectors(sun.position,sun.target.position).normalize()
   }
 
-  return {group,update,elevation,setLight}
+  return {group,update,elevation,setLight,setCenter:(x,z) => center.value.set(x,z)}
 }

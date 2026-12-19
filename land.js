@@ -69,7 +69,12 @@ export function ringFade(material,uniforms,inside) {
     shader.uniforms.ringRadius = uniforms.ringRadius
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;')
-      .replace('#include <project_vertex>','#include <project_vertex>\nringWorld=(modelMatrix*vec4(transformed,1.)).xyz;')
+      .replace('#include <project_vertex>',`#include <project_vertex>
+        #ifdef USE_INSTANCING
+          ringWorld=(modelMatrix*instanceMatrix[3]).xyz;
+        #else
+          ringWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+        #endif`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;\nuniform vec2 ringCenter;\nuniform float ringRadius;')
       .replace('void main() {',`void main() {

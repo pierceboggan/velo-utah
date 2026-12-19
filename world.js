@@ -427,6 +427,7 @@ export function world(canvas) {
     lastCinema = cinema
     const start = Math.floor(d/48)*48
     const point = track.at(d)
+    photos.setCenter(point.x,point.z)
     if (refreshSkyline) photos.update(track,point.x,point.z)
     if (terrain) {
       terrain.update(track,point.x,point.z,d)
@@ -449,7 +450,7 @@ export function world(canvas) {
     if (next !== mode) {
       canvas.dataset.scenery = next
       camera.near = live ? 1 : authored ? .1 : .05
-      camera.far = live ? 20000 : aerial || authored ? 7500 : 1400
+      camera.far = live ? 20000 : aerial || authored ? 16500 : 1400
       camera.updateProjectionMatrix()
     }
     for (const [key,mesh] of chunks) {

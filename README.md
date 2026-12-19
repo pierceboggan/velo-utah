@@ -88,15 +88,24 @@ elevation grid. Building outlines come from
 [UGRC Utah Building Footprints](https://gis.utah.gov/products/sgid/location/building-footprints/),
 derived from Microsoft US Building Footprints and OpenStreetMap contributors,
 and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-Building heights are estimated. The aerial photos show tree canopies and other
-roadside details from above; individual trees, facades, and signs lack street-level
-3D detail. The pavement detail follows the GPS centerline, with estimated road
-width. The first online load caches about 63 MiB of scenery for offline riding.
+Building heights are estimated. The pavement detail follows the GPS centerline,
+with estimated road width.
 
-To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`
-and `node scripts/capture-buildings.js`. The capture tools use public data
-services. Rides load the locally bundled assets and make no requests to those
-services.
+An outer 3DEP layer extends the bundled landscape to about 15 km from the three
+routes. Its 0.08° tiles use 256 × 256 elevation samples, rendered with fewer
+triangles at distance while retaining shared edges. Aerial tiles blend into
+the wider landscape, and slope lighting follows the selected sky preset.
+Beyond the lidar corridor, a mask derived from NAIP near-infrared imagery
+places batches of distant trees and occasional rocks on steep, exposed ground.
+These silhouettes estimate cover and shape; the mask does not identify
+individual trees, species, or boulders. The outer data adds about 19 MiB to the
+63 MiB cached on the first online load for offline riding.
+
+To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`,
+`node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`
+(with FFmpeg on `PATH` for the landscape capture). The capture tools use public
+data services. Rides load the locally bundled assets and make no requests to
+those services.
 
 Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
@@ -168,6 +177,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
+| `landscape-grid.js`, `landscape-detail.js` | Outer terrain coverage and distant vegetation and rock silhouettes |
 | `terrain.js` | Coarse elevation samples for the fallback skyline |
 | `vite.config.js`, `sw.js` | Production build and offline asset caching |
 | `*.test.js`, `tests/` | Unit tests and production-browser smoke tests |
