@@ -6,6 +6,12 @@ A browser-based indoor cycling simulator set around Park City, Utah. Ride bundle
 routes or import a GPX, use manual power or a Bluetooth smart trainer, and install
 the app for offline rides.
 
+Guardsman Pass, Empire Pass, and the Kamas Loop use USDA NAIP aerial photography
+draped over USGS 3DEP elevation data. The landscape shows the actual route
+corridor, including the surrounding slopes, fields, and road network. Near the
+bundled routes, buildings sit on mapped footprints from Utah's Geospatial
+Resource Center (UGRC).
+
 ## Demo
 
 [![Velo Utah ride preview](docs/demo.png)](docs/demo.webm)
@@ -47,10 +53,50 @@ are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
 elevations in meters. Imported files stay on your device. The simulator smooths
-the track and uses it for steering and grade. The skyline uses a 5 by 5 grid of
-[SRTM90m samples via OpenTopoData](https://www.opentopodata.org/datasets/srtm/)
-spaced about 1 km apart around the climb. Scenery outside that grid and roadside
-details are procedural. Use this for indoor riding only.
+the track and uses it for steering and grade. Within the bundled scenery area,
+the rider and camera follow the visual terrain; grade and trainer resistance
+still use the track's elevation profile. Outside that area, GPX rides use
+procedural scenery with [SRTM90m samples via OpenTopoData](https://www.opentopodata.org/datasets/srtm/)
+where available. Use this for indoor riding only.
+
+### Scenery sources
+
+Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
+and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
+each tree sits at a real lidar crown, with its measured height and crown width. The
+2023 Forest Service collection supplies the classified vegetation, and the 2018 statewide
+collections fill gaps. Ground cover, materials, and lighting are generated, so species,
+grass, and rocks are approximations. Pick the time of day under Settings → Lighting. The
+aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
+to regenerate `lidar/`, about 21 MiB.
+
+With a Google Maps Platform API key, the ride streams
+[Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
+the textured 3D capture behind Google Earth, and keeps the rider on the captured
+road surface. Enable the Map Tiles API, create a key, and paste it into
+Settings → Google Maps key. The key stays in browser storage. You can also set
+`VITE_GOOGLE_MAPS_API_KEY` in an untracked `.env.local` for local builds. Google bills
+one root request per page load, and each one covers up to three hours of tile
+streaming. To cap spending, set a daily quota on the Map Tiles API. Without a key,
+or offline, the ride falls back to the bundled scenery below.
+
+The offline scenery uses [USDA NAIP](https://gis.utah.gov/products/sgid/aerial-photography/naip/)
+natural-color aerial photos from USGS and USDA services, and
+[USGS 3DEP](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services)
+terrain. Each tile covers 0.02° per side with a 1024 × 1024 image and a 128 × 128
+elevation grid. Building outlines come from
+[UGRC Utah Building Footprints](https://gis.utah.gov/products/sgid/location/building-footprints/),
+derived from Microsoft US Building Footprints and OpenStreetMap contributors,
+and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+Building heights are estimated. The aerial photos show tree canopies and other
+roadside details from above; individual trees, facades, and signs lack street-level
+3D detail. The pavement detail follows the GPS centerline, with estimated road
+width. The first online load caches about 63 MiB of scenery for offline riding.
+
+To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`
+and `node scripts/capture-buildings.js`. The capture tools use public data
+services. Rides load the locally bundled assets and make no requests to those
+services.
 
 Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
@@ -120,19 +166,16 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `app.js` | Ride lifecycle, controls, telemetry, and sensor freshness |
 | `ride.js` | Bundled routes, GPX parsing, route sampling, and power-based physics |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
-| `world.js` | Three.js scene, procedural scenery, cyclist, and cameras |
-| `terrain.js` | Geographic elevation samples and interpolation |
+| `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
+| `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
+| `terrain.js` | Coarse elevation samples for the fallback skyline |
 | `vite.config.js`, `sw.js` | Production build and offline asset caching |
 | `*.test.js`, `tests/` | Unit tests and production-browser smoke tests |
 
 ## Roadmap and current limits
 
-The scenery currently combines coarse elevation samples with procedural details.
-Street geometry follows the route data; buildings, vegetation, and the surrounding
-landscape still need work to resemble the actual ride through Park City.
-
 - [Recreate Park City terrain and streetscape from real-world references](https://github.com/pierceboggan/velo-utah/issues/2),
-  including higher-resolution terrain and recognizable roadside features.
+  including street-level landmarks and measured building and vegetation heights.
 - [Add a rider garage](https://github.com/pierceboggan/velo-utah/issues/3) with bike
   options, kit choices, and saved appearance preferences.
 - [Build a rider profile](https://github.com/pierceboggan/velo-utah/issues/4) with

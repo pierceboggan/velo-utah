@@ -1,5 +1,12 @@
 import * as T from 'three'
 import {parkCityTerrain} from './terrain.js'
+import {scenery} from './scenery.js'
+import {photoreal} from './photoreal.js'
+import {land, ringFade} from './land.js'
+import {atmosphere} from './sky.js'
+
+// Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
+const geoid = -17
 
 const {sin,cos,PI} = Math
 const vec = (x,y,z) => new T.Vector3(x,y,z)
@@ -8,11 +15,12 @@ function noise(i) {
   return n-Math.floor(n)
 }
 
-function surfaceTexture() {
+function surfaceTexture(grainOnly=false) {
   const data = new Uint8Array(512*512*4)
   for (let i=0;i<data.length;i+=4) {
     const x = i/4%512, y = Math.floor(i/2048)
-    const grain = 150+80*noise(i)+15*sin((x+3*sin(y*.1))*PI/32)+10*cos((y+x)*PI/16)
+    const grain = grainOnly ? 140+90*noise(i)
+      : 150+80*noise(i)+15*sin((x+3*sin(y*.1))*PI/32)+10*cos((y+x)*PI/16)
     data.set([grain,grain,grain,255],i)
   }
   const map = new T.DataTexture(data,512,512)
@@ -65,6 +73,7 @@ function spruceTexture() {
 }
 
 const asphalt = surfaceTexture()
+const aerialAsphalt = surfaceTexture(true)
 const foliage = spruceTexture()
 
 function fernTexture() {
@@ -268,6 +277,52 @@ function roadside(track,start) {
   return mesh
 }
 
+function pavement(track,start,elevation,crisp=false) {
+  const end = Math.min(start+48,track.length+6), first = Math.max(start,-6)
+  if (first>=end) return
+  const positions = [], uv = [], colors = [], indices = []
+  const offsets = [-5,-3.6,-1.8,0,1.8,3.6,5]
+  for (let d=first;;d=Math.min(d+2,end)) {
+    const point = track.at(d), a = track.at(d-2), b = track.at(d+2)
+    const side = vec(a.z-b.z,0,b.x-a.x).normalize()
+    const middle = crisp ? elevation(point.x,point.z,point.y) : undefined
+    const row = offsets.map(offset => {
+      const x = point.x+side.x*offset, z = point.z+side.z*offset
+      return {x,z,y:crisp ? middle : elevation(x,z)}
+    })
+    if (row.some(p => p.y===undefined)) return
+    for (const {x,y,z} of row) {
+      positions.push(x,y+(crisp?.06:.17),z)
+      uv.push(x/4,z/4)
+    }
+    const fade = T.MathUtils.smoothstep(Math.min(d,track.length-d),-6,0)
+    for (const offset of offsets) {
+      if (crisp) colors.push(1.3,1.3,1.3,Math.abs(offset)>4 ? 0 : .9*fade)
+      else colors.push(.17,.18,.19,Math.abs(offset)>4 ? 0 : .76*fade)
+    }
+    const base = positions.length/3-offsets.length
+    for (let i=0;base>0 && i<offsets.length-1;i++) {
+      const curr = base+i, prev = curr-offsets.length
+      indices.push(prev,curr,prev+1,prev+1,curr,curr+1)
+    }
+    if (d===end) break
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  geometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,4))
+  geometry.setIndex(indices)
+  // Photoreal roads keep Google's paint and gain fine asphalt grain through multiply blending.
+  if (crisp) return new T.Mesh(geometry,new T.MeshBasicMaterial({
+    map:aerialAsphalt,vertexColors:true,transparent:true,premultipliedAlpha:true,depthWrite:false,
+    side:T.DoubleSide,fog:false,blending:T.CustomBlending,blendSrc:T.DstColorFactor,
+    blendDst:T.OneMinusSrcAlphaFactor,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4
+  }))
+  return new T.Mesh(geometry,new T.MeshBasicMaterial({
+    map:aerialAsphalt,vertexColors:true,transparent:true,depthWrite:false,side:T.DoubleSide,fog:false
+  }))
+}
+
 function cyclist() {
   const body = new T.Group()
   const black = '#151d2c', jersey = '#ef572a', skin = '#bf7851'
@@ -339,105 +394,67 @@ function cyclist() {
   return {body,pedals}
 }
 
-// Sample scene depth toward the sun to scatter light through canopy gaps.
-function atmosphere(renderer) {
-  const target = new T.WebGLRenderTarget(1,1,{depthTexture:new T.DepthTexture(1,1),samples:2})
-  const screen = new T.Scene()
-  const ortho = new T.OrthographicCamera(-1,1,1,-1,0,1)
-  const light = vec(0,0,0)
-  const material = new T.ShaderMaterial({
-    uniforms:{image:{value:target.texture},depth:{value:target.depthTexture},light:{value:light}},
-    vertexShader:`varying vec2 coords; void main(){coords=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-    fragmentShader:`
-      varying vec2 coords;
-      uniform sampler2D image,depth;
-      uniform vec3 light;
-      float distanceAt(vec2 p){
-        return .05/(1.-texture2D(depth,p).r*(1.-.05/1400.));
-      }
-      void main(){
-        vec3 color=texture2D(image,coords).rgb;
-        float dist=distanceAt(coords);
-        vec2 delta=light.xy-coords;
-        float glow=light.z*exp(-length(delta*vec2(1.55,1.)) * 2.7);
-        float rays=0.;
-        if(glow>.012){
-          float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
-          for(int i=0;i<18;i++){
-            vec2 uv=coords+delta*((float(i)+jitter)*.039);
-            rays+=smoothstep(14.,95.,distanceAt(uv))/18.;
-          }
-        }
-        float mist=1.-exp(-max(0.,dist-4.)*(.0028+.018*glow));
-        color=mix(color,mix(vec3(.67,.73,.75),vec3(1.,.81,.58),light.z),mist*.87);
-        color+=vec3(1.,.75,.45)*glow*(.1+1.12*rays);
-        color*=1.-.72*dot(coords-.5,coords-.5);
-        gl_FragColor=vec4(color,1.);
-        #include <colorspace_fragment>
-      }`
-  })
-  screen.add(new T.Mesh(new T.PlaneGeometry(2,2),material))
-  return (scene,camera,sun) => {
-    const dir = sun.position.clone().sub(sun.target.position).normalize()
-    const facing = camera.getWorldDirection(vec(0,0,0)).dot(dir)
-    light.copy(camera.position).add(dir).project(camera).multiplyScalar(.5).addScalar(.5)
-    light.z = T.MathUtils.smoothstep(facing,.45,.94)
-    target.setSize(renderer.domElement.width,renderer.domElement.height)
-    renderer.setRenderTarget(target)
-    renderer.render(scene,camera)
-    renderer.setRenderTarget(null)
-    renderer.render(screen,ortho)
-  }
-}
-
 export function world(canvas) {
   const renderer = new T.WebGLRenderer({canvas,antialias:true})
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = T.PCFShadowMap
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))
-  const render = atmosphere(renderer)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
-  scene.background = new T.Color('#8ccff6')
-  scene.fog = new T.Fog('#d4ebf6',85,1120)
-  const sky = new T.Mesh(new T.SphereGeometry(1200,48,32),new T.ShaderMaterial({
-    side:T.BackSide,
-    vertexShader:`varying vec3 ray; void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`varying vec3 ray; void main(){
-      vec3 dir=normalize(ray);
-      vec3 color=mix(vec3(.96,.94,.89),vec3(.15,.45,.81),smoothstep(.0,.53,dir.y));
-      float sun=distance(dir,normalize(vec3(-.055,.45,1.)));
-      vec2 p=dir.xz/max(.06,dir.y);
-      float clouds=sin(p.x*3.+cos(p.y*3.))+cos(p.y*4.+sin(p.x*2.))+.35*sin(10.*p.x+5.*p.y);
-      color=mix(color,vec3(1.),smoothstep(.8,2.1,clouds)*.65*smoothstep(.1,.35,dir.y));
-      gl_FragColor=vec4(mix(color,vec3(1.,.96,.79),.42*exp(-sun*6.)+.56*(1.-smoothstep(.045,.05,sun))),1.);
-    }`
-  }))
-  const sun = new T.DirectionalLight('#ffe6b7',4.7)
-  sun.castShadow = true
-  sun.shadow.mapSize.set(2048,2048)
-  Object.assign(sun.shadow.camera,{left:-27,right:27,top:27,bottom:-27,near:1,far:125})
-  sun.shadow.camera.updateProjectionMatrix()
-  sun.shadow.normalBias = .025
-  sun.shadow.bias = -.00015
+  const sky = atmosphere(renderer,scene)
+  sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
   const rider = cyclist()
-  scene.add(sun,sun.target,new T.HemisphereLight('#e6f4ff','#e6c199',1.15),sky,rider.body)
+  scene.add(rider.body)
+  const fallback = new T.Group()
+  const roads = new T.Group()
+  scene.add(fallback,roads)
   const chunks = new Map()
-  let current, peaks, phase = 0, lastDistance, lastCinema
+  let current, peaks, phase = 0, lastDistance, lastCinema, redraw = true, mode
+  const photos = scenery(scene,() => { redraw = true })
+  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z))
+  if (terrain) scene.add(terrain.group)
+  const real = photoreal(camera,renderer,() => { redraw = true })
+  if (real) scene.add(real.group)
+  const credits = document.getElementById('credits')
   new ResizeObserver(() => {
     camera.aspect = canvas.clientWidth/canvas.clientHeight
     camera.updateProjectionMatrix()
     renderer.setSize(canvas.clientWidth,canvas.clientHeight,false)
     lastDistance = undefined
   }).observe(canvas)
-  return (track,d,cadence,dt,cinema) => {
-    if (current === track && d === lastDistance && lastCinema === cinema && (!dt || !cadence)) return
+  function draw(track,d,cadence,dt,cinema) {
+    if (!redraw && current === track && d === lastDistance && lastCinema === cinema && (!dt || !cadence)) return
+    redraw = false
     const refreshSkyline = current !== track || Math.floor(lastDistance/48) !== Math.floor(d/48)
     lastDistance = d
     lastCinema = cinema
     const start = Math.floor(d/48)*48
+    const point = track.at(d)
+    if (refreshSkyline) photos.update(track,point.x,point.z)
+    if (terrain) {
+      terrain.update(track,point.x,point.z,d)
+      // Aerial tiles stay as the far landscape and dissolve where the lidar terrain takes over.
+      photos.group.traverse(obj => obj.material && ringFade(obj.material,terrain.uniforms,false))
+    }
+    const authored = terrain?.covers(point.x,point.z)
+    // Probe from just above the GPS road height so overhanging canopy is not mistaken for pavement.
+    const probe = (x,z,y) => real.ground(x,z,y+geoid+8) ?? real.ground(x,z)
+    if (real && !authored) real.place(track,point.x,point.z)
+    const roadY = real && !authored && !real.failed ? probe(point.x,point.z,point.y) : undefined
+    const next = authored ? 'authored' : roadY!==undefined ? 'photoreal'
+      : photos.elevation(point.x,point.z)!==undefined ? 'aerial' : 'procedural'
+    const aerial = next==='aerial', live = next==='photoreal'
+    photos.group.visible = aerial || authored
+    roads.visible = aerial
+    fallback.visible = next==='procedural'
+    if (real) real.group.visible = live
+    if (terrain) terrain.group.visible = authored
+    if (next !== mode) {
+      canvas.dataset.scenery = next
+      camera.near = live ? 1 : authored ? .1 : .05
+      camera.far = live ? 20000 : aerial || authored ? 7500 : 1400
+      camera.updateProjectionMatrix()
+    }
     for (const [key,mesh] of chunks) {
-      if (current !== track || key < start-48 || key > start+432) {
-        scene.remove(mesh)
+      if (next!==mode || current !== track || key < start-48 || key > start+432) {
+        mesh.removeFromParent()
         mesh.traverse(obj => {
           obj.geometry.dispose()
           obj.material.dispose()
@@ -446,41 +463,74 @@ export function world(canvas) {
       }
     }
     current = track
-    for (let key=start-48;key<=start+432;key+=48) {
+    // Rebuild the road overlay whenever finer tiles finish so it hugs the refined surface.
+    if (live && real.settled()) for (const [key,mesh] of chunks) {
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      mesh.material.dispose()
+      chunks.delete(key)
+    }
+    for (let key=start-48;!authored && key<=start+(live?192:432);key+=48) {
       if (chunks.has(key)) continue
-      const mesh = roadside(track,key)
+      const mesh = live ? pavement(track,key,probe,true)
+        : aerial ? pavement(track,key,photos.elevation) : roadside(track,key)
+      if (!mesh) continue
       chunks.set(key,mesh)
-      scene.add(mesh)
+      if (live) scene.add(mesh)
+      else if (aerial) roads.add(mesh)
+      else fallback.add(mesh)
     }
     const position = distance => {
       const {x,y,z} = track.at(distance)
-      return vec(x,y,z)
+      if (authored) return vec(x,terrain.ground(x,z) ?? photos.elevation(x,z) ?? y,z)
+      return vec(x,aerial ? photos.elevation(x,z) ?? photos.elevation(point.x,point.z) : live ? y+roadY-point.y : y,z)
     }
     const forward = position(d+3).sub(position(d-3)).normalize()
     const right = forward.clone().cross(vec(0,1,0)).normalize()
     const center = position(d).addScaledVector(right,1.75)
-    sun.target.position.copy(center).addScaledVector(forward,12)
-    sun.position.copy(sun.target.position).add(vec(-2.75,22.5,50))
+    if (aerial) center.y = (photos.elevation(center.x,center.z) ?? center.y)+.2
+    if (live) center.y = (probe(center.x,center.z,point.y) ?? roadY)+.05
+    if (authored) center.y = (terrain.ground(center.x,center.z) ?? center.y)+.05
     phase += dt*cadence*PI/30
     rider.pedals.forEach(move => move(phase))
     rider.body.position.copy(center)
     rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),.018*sin(phase),'YXZ')
-    camera.position.copy(center).addScaledVector(forward,cinema?-4.7:-5.9).addScaledVector(right,cinema?-.2:-.78)
-    camera.position.y += cinema?1.92:2.04
-    const target = center.clone().addScaledVector(forward,6).addScaledVector(right,cinema?.2:.38)
-    target.y += cinema?.91:.14
+    // Photoreal mode sits higher and further back: Google's capture is sharpest from above.
+    camera.position.copy(center).addScaledVector(forward,live?(cinema?-7:-8.5):cinema?-4.7:-5.9)
+      .addScaledVector(right,cinema?-.2:-.78)
+    camera.position.y += live?(cinema?3:3.3):cinema?1.92:2.04
+    if (aerial) camera.position.y = Math.max(camera.position.y,
+      (photos.elevation(camera.position.x,camera.position.z) ?? center.y)+1.4)
+    if (authored) camera.position.y = Math.max(camera.position.y,
+      (terrain.ground(camera.position.x,camera.position.z) ?? center.y)+1.4)
+    if (live) camera.position.y = Math.max(camera.position.y,
+      (real.ground(camera.position.x,camera.position.z,camera.position.y+2) ?? center.y)+1.4)
+    const target = center.clone().addScaledVector(forward,live?14:6).addScaledVector(right,cinema?.2:.38)
+    target.y += live?.6:cinema?.91:.14
     camera.lookAt(target)
-    sky.position.copy(camera.position)
-    if (refreshSkyline) {
+    sky.follow(camera,center)
+    if (next==='procedural' && (refreshSkyline || mode!=='procedural')) {
       if (peaks) {
-        scene.remove(peaks)
+        fallback.remove(peaks)
         peaks.geometry.dispose()
         peaks.material.dispose()
       }
       peaks = mountains(track,center)
-      scene.add(peaks)
+      fallback.add(peaks)
     }
-    peaks.position.copy(center)
-    render(scene,camera,sun)
+    if (next==='procedural') peaks.position.copy(center)
+    mode = next
+    if (real) {
+      real.update()
+      const text = live ? real.credits() : ''
+      if (credits && credits.textContent!==text) credits.textContent = text
+    }
+    sky.render(camera)
   }
+  draw.lighting = name => {
+    sky.set(name)
+    localStorage.setItem('velo-utah:lighting',name)
+    redraw = true
+  }
+  return draw
 }

@@ -11,6 +11,7 @@
 </head>
 <body>
   <canvas id="scene" aria-label="3D ride"></canvas>
+  <div id="credits"></div>
   <header>
     <div class="logo"><img src="/mark.svg" alt="">VELO <em>UTAH</em></div>
     <button id="cinema" title="Hide ride data (H). Space pauses or resumes." aria-label="Hide ride data" aria-keyshortcuts="H"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
@@ -57,6 +58,9 @@
     <div class="row"><b>Heart rate</b><button id="heart">Connect</button></div>
     <p id="heartText">Garmin HRM or another Bluetooth heart rate strap</p>
     <label class="row">Rider weight (kg) <input id="kg" type="number" min="30" max="250" step="0.1" value="75" required></label>
+    <label class="row">Lighting <select id="lighting"></select></label>
+    <label class="row">Google Maps key <input id="mapsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Photorealistic 3D"></label>
+    <p>Map Tiles API key for Google's photorealistic 3D scenery. Stored only in this browser.</p>
     <p id="error" role="alert"></p>
   </dialog>
   <dialog id="routes">

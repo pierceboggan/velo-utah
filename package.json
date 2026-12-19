@@ -17,10 +17,12 @@
     "demo": "node scripts/record-demo.js"
   },
   "dependencies": {
+    "3d-tiles-renderer": "0.5.4",
     "three": "0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "laz-perf": "0.0.7",
     "vite": "8.4.4"
   }
 }

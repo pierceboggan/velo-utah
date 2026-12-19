@@ -1,6 +1,8 @@
 import {routes,course,readGPX,advance} from './ride.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
+import {presets} from './sky.js'
+import {googleKey,saveGoogleKey} from './photoreal.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -207,6 +209,14 @@ function cinema(enabled) {
   $('cinema').title = enabled ? 'Show ride data (H)' : 'Hide ride data (H). Space pauses or resumes.'
 }
 $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
+for (const {name,label} of presets) $('lighting').add(new Option(label,name))
+$('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
+$('lighting').onchange = () => draw.lighting($('lighting').value)
+$('mapsKey').value = googleKey()
+$('mapsKey').onchange = () => {
+  saveGoogleKey($('mapsKey').value.trim())
+  location.reload()
+}
 document.addEventListener('keydown',event => {
   if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open]')) return
   if (event.key.toLowerCase() === 'h') $('cinema').click()
