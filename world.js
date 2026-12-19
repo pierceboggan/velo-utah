@@ -509,6 +509,7 @@ export function world(canvas) {
     target.y += live?.6:cinema?.91:.14
     camera.lookAt(target)
     sky.follow(camera,center)
+    photos.setLight(sky.sun)
     if (next==='procedural' && (refreshSkyline || mode!=='procedural')) {
       if (peaks) {
         fallback.remove(peaks)
