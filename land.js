@@ -2,6 +2,7 @@ import * as T from 'three'
 import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
+import {roadside} from './roadside.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -118,6 +119,7 @@ export function land(invalidate,fallback) {
   const geometry = new T.BufferGeometry()
   const positions = new Float32Array(verts*verts*3)
   const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
+  const cutAttr = new Float32Array(verts*verts)
   const indices = []
   for (let j=0;j<verts-1;j++) for (let i=0;i<verts-1;i++) {
     const a = j*verts+i, b = a+1, c = a+verts, d = c+1
@@ -127,6 +129,7 @@ export function land(invalidate,fallback) {
   geometry.setAttribute('position',new T.BufferAttribute(positions,3))
   geometry.setAttribute('road',new T.BufferAttribute(roadAttr,1))
   geometry.setAttribute('canopy',new T.BufferAttribute(canopyAttr,1))
+  geometry.setAttribute('cut',new T.BufferAttribute(cutAttr,1))
   const material = terrainMaterial()
   ringFade(material,uniforms,true)
   const terrain = new T.Mesh(geometry,material)
@@ -139,7 +142,8 @@ export function land(invalidate,fallback) {
   ringFade(roadMaterial,uniforms,true)
   let road
   const woods = forest(), scatter = cover()
-  group.add(woods.group,scatter.group)
+  const roadsideDetails = roadside()
+  group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
   function routeIndex(cx,cz) {
@@ -189,6 +193,7 @@ export function land(invalidate,fallback) {
       mask[k] = sample(mx,my,'mask') ?? 0
       const r = distance(x,z)
       roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
+      cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
       // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
       positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
     }
@@ -206,6 +211,7 @@ export function land(invalidate,fallback) {
     geometry.attributes.position.needsUpdate = true
     geometry.attributes.road.needsUpdate = true
     geometry.attributes.canopy.needsUpdate = true
+    geometry.attributes.cut.needsUpdate = true
     geometry.computeVertexNormals()
     uniforms.ringCenter.value.set(center.x,center.z)
     uniforms.ringRadius.value = covered ? landRadius : 0
@@ -275,6 +281,7 @@ export function land(invalidate,fallback) {
         seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
     }
     scatter.set(spots)
+    roadsideDetails.update(track,d,center,landRadius,ground)
     built = version
     invalidate()
   }
@@ -283,6 +290,7 @@ export function land(invalidate,fallback) {
     if (course!==track) {
       for (const tile of tiles.values()) tile.controller?.abort()
       tiles.clear()
+      roadsideDetails.clear()
       track = course
       center = undefined
       version++
