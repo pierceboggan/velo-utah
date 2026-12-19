@@ -70,6 +70,11 @@ grass, and rocks are approximations. Pick the time of day under Settings → Lig
 aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
 to regenerate `lidar/`, about 21 MiB.
 
+Lidar requests prioritize the rider's current window and prefetch up to 800 m
+along the route, with four requests at a time and at most 256 retained tiles.
+Route changes and distance jumps discard stale requests. A covered position
+uses authored scenery once its terrain window has committed.
+
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
 the textured 3D capture behind Google Earth, and keeps the rider on the captured
@@ -149,7 +154,10 @@ servers when finished.
 
 GitHub Actions runs unit tests and production builds on Node 22 and 24, plus
 Chromium smoke tests for ride controls, route changes, GPX validation, rider
-weight validation, and offline reloads. Browser failures retain screenshots,
+weight validation, offline reloads, and authored scenery with lighting switches.
+The authored-scene regression repeats a lidar ride and compares renderer
+resource counts and live WebGL buffers after warming the scene.
+Browser failures retain screenshots,
 videos, and traces in the workflow artifacts for seven days. Open the local
 report with `npx playwright show-report`. Dependabot checks npm packages and
 pinned Actions weekly.
@@ -158,6 +166,13 @@ Browser tests use software WebGL so they can run without a GPU. They exercise
 the production UI; visual fidelity and real Bluetooth hardware need manual
 checks in Chrome or Edge. Before changing trainer control, verify pairing,
 grade limits, pause-to-flat behavior, and disconnect handling on hardware.
+
+Opening `/?test=1` enables `window.__veloTest.seek(meters)` and
+`window.__veloTest.stats()` for repeatable scenery diagnostics. Normal URLs
+leave this harness disabled. Test mode uses a 256 px shadow map to keep software
+WebGL runs practical while exercising the same terrain and vegetation buffers.
+Software Chromium checks resource growth;
+reproducing a hardware-specific Edge crash still requires that browser and GPU.
 
 ## Code map
 

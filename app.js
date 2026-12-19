@@ -20,6 +20,15 @@ function createWorld() {
 }
 const draw = createWorld()
 let track, ride, running = false, project
+if (new URLSearchParams(location.search).get('test')==='1') {
+  window.__veloTest = {
+    seek(distance) {
+      if (!Number.isFinite(distance) || distance<0 || distance>track.length) throw Error('Invalid ride distance')
+      ride.distance = distance
+    },
+    stats:draw.stats,cells:draw.cellArrays
+  }
+}
 let resistance, lastGrade, lastWrite = 0, writing = false
 const devices = {}
 const readings = {}

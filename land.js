@@ -88,7 +88,7 @@ export function land(invalidate,fallback) {
   if (!hasLand) return
   const group = new T.Group()
   const uniforms = {ringCenter:{value:new T.Vector2()},ringRadius:{value:0}}
-  let track, center, version = 0, built = -1
+  let track, center, coverage, version = 0, built = -1
   const stream = tileStream(files,fetchTile,relevant => {
     if (relevant) version++
     invalidate()
@@ -178,6 +178,7 @@ export function land(invalidate,fallback) {
   function prepare(d,center) {
     const positions = new Float32Array(verts*verts*3)
     const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
+    const coverage = new Uint8Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
     const sx = (mx1-mx0)/(verts-1), sy = (my1-my0)/(verts-1)
@@ -189,7 +190,7 @@ export function land(invalidate,fallback) {
       const mx = mx0+i*sx, my = my0+j*sy
       let h = groundAt(mx,my)
       if (h===undefined) h = fallback(x,z) ?? center.y
-      else covered++
+      else { covered++; coverage[k] = 1 }
       positions[3*k] = x
       positions[3*k+1] = h
       positions[3*k+2] = z
@@ -273,7 +274,7 @@ export function land(invalidate,fallback) {
         canopy:canopyAttr[k],road:roadAttr[k],
         seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
     }
-    return {track,version,center,positions,roadAttr,canopyAttr,normals:normals.array,
+    return {track,version,center,positions,roadAttr,canopyAttr,coverage,normals:normals.array,
       roadGeometry,trees:trees.slice(0,maxTrees),spots,covered}
   }
 
@@ -296,6 +297,7 @@ export function land(invalidate,fallback) {
     woods.set(next.trees)
     scatter.set(next.spots)
     center = next.center
+    coverage = next.coverage
     uniforms.ringCenter.value.set(center.x,center.z)
     uniforms.ringRadius.value = next.covered ? landRadius : 0
     built = next.version
@@ -324,6 +326,9 @@ export function land(invalidate,fallback) {
   }
 
   return {group,update,ground,uniforms,prepare,commit,
-    covers:(x,z) => built>=0 && center!==undefined && Math.hypot(center.x-x,center.z-z)<landRadius-40 &&
-      groundAt(...toMercator(x,z))!==undefined}
+    covers:(x,z) => {
+      if (built<0 || !center || Math.hypot(center.x-x,center.z-z)>=landRadius-40) return false
+      const i = Math.round((x-center.x+size/2)/step), j = Math.round((z-center.z+size/2)/step)
+      return coverage[j*verts+i]===1 && groundAt(...toMercator(x,z))!==undefined
+    }}
 }

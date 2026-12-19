@@ -2,7 +2,7 @@ import * as T from 'three'
 import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
 import {photoreal} from './photoreal.js'
-import {land, ringFade} from './land.js'
+import {land, landRadius, ringFade} from './land.js'
 import {atmosphere} from './sky.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
@@ -399,6 +399,7 @@ export function world(canvas) {
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
+  if (new URLSearchParams(location.search).get('test')==='1') sky.sun.shadow.mapSize.set(256,256)
   sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
   const rider = cyclist()
   scene.add(rider.body)
@@ -434,6 +435,7 @@ export function world(canvas) {
       photos.group.traverse(obj => obj.material && ringFade(obj.material,terrain.uniforms,false))
     }
     const authored = terrain?.covers(point.x,point.z)
+    if (terrain) terrain.uniforms.ringRadius.value = authored ? landRadius : 0
     // Probe from just above the GPS road height so overhanging canopy is not mistaken for pavement.
     const probe = (x,z,y) => real.ground(x,z,y+geoid+8) ?? real.ground(x,z)
     if (real && !authored) real.place(track,point.x,point.z)
@@ -532,5 +534,11 @@ export function world(canvas) {
     localStorage.setItem('velo-utah:lighting',name)
     redraw = true
   }
+  draw.stats = () => ({
+    ...renderer.info.memory,programs:renderer.info.programs.length,frame:renderer.info.render.frame,
+    lighting:sky.preset,contextLost:renderer.getContext().isContextLost()
+  })
+  draw.cellArrays = () => terrain?.group.getObjectByName('groundcover').children
+    .filter(mesh => mesh.geometry?.attributes.aCell).map(mesh => mesh.geometry.attributes.aCell.array) ?? []
   return draw
 }
