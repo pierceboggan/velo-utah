@@ -111,6 +111,16 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+An unfinished ride is saved locally during the ride and when paused. After a
+reload it opens paused at the saved position; choose **Resume** to continue.
+Changing routes or selecting **Discard ride** removes the unfinished ride.
+Select **End ride** to keep a partial activity, or finish the route, then use
+**Download FIT**. The latest ended ride stays on this device. FIT files contain
+simulated route position and speed and any available trainer or heart-rate
+readings; manual cadence and power are not sensor readings. Storage limits or
+browser storage errors appear on screen. Clearing browser data removes saved
+rides.
+
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
 
