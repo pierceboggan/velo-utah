@@ -1,6 +1,6 @@
 import * as T from 'three'
 import buildings from './buildings.json' with {type:'json'}
-import {gridSize, sceneryRadius, tileBounds, tileElevation, tileSize} from './scenery-grid.js'
+import {gridSize, sceneryRadius, tileBounds, tileElevation, tileNormals, tileSize} from './scenery-grid.js'
 
 const assets = Object.entries(import.meta.glob('./scenery/*.bin',{
   eager:true,import:'default',query:'?url&no-inline'
@@ -78,7 +78,24 @@ function buildingMesh(tile,heights,texture) {
   return new T.Mesh(geometry,new T.MeshBasicMaterial({map:texture,vertexColors:true,side:T.DoubleSide,fog:false}))
 }
 
-async function loadTile(tile,signal) {
+function terrainMaterial(texture,light) {
+  const material = new T.MeshBasicMaterial({map:texture,fog:false})
+  material.userData.cacheKey = 'terrain-light'
+  material.onBeforeCompile = shader => {
+    shader.uniforms.terrainLight = light
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;')
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nterrainNormal = normal;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;\nuniform vec3 terrainLight;')
+      .replace('#include <map_fragment>',`#include <map_fragment>
+        float slopeLight = dot(normalize(terrainNormal),terrainLight)-terrainLight.y;
+        diffuseColor.rgb *= 1.0+clamp(slopeLight*.28,-.2,.2);`)
+  }
+  return material
+}
+
+async function loadTile(tile,signal,light) {
   const response = await fetch(tile.url,{signal})
   if (!response.ok) throw Error(`HTTP ${response.status}`)
   const data = await response.arrayBuffer()
@@ -102,11 +119,13 @@ async function loadTile(tile,signal) {
   geometry.rotateX(-Math.PI/2)
   const positions = geometry.attributes.position
   for (let i=0;i<count;i++) positions.setY(i,heights[i]*.1)
+  geometry.setAttribute('normal',new T.BufferAttribute(tileNormals(heights,width,depth),3))
   const distant = new T.BufferGeometry()
   distant.setAttribute('position',positions)
   distant.setAttribute('uv',geometry.attributes.uv)
+  distant.setAttribute('normal',geometry.attributes.normal)
   distant.setIndex(distantTriangles)
-  const mesh = new T.Mesh(tile.distance<detailRadius ? geometry : distant,new T.MeshBasicMaterial({map:texture,fog:false}))
+  const mesh = new T.Mesh(tile.distance<detailRadius ? geometry : distant,terrainMaterial(texture,light))
   mesh.position.set(west+width/2,0,north+depth/2)
   if (tile.footprints) mesh.add(buildingMesh(tile,heights,texture))
   return {mesh,heights,geometry,distant}
@@ -114,6 +133,7 @@ async function loadTile(tile,signal) {
 
 export function scenery(scene,invalidate) {
   const group = new T.Group()
+  const light = {value:new T.Vector3(0,1,0)}
   scene.add(group)
   let track, tiles = []
 
@@ -157,7 +177,7 @@ export function scenery(scene,invalidate) {
     for (const {tile} of needed) {
       const controller = new AbortController()
       tile.controller = controller
-      loadTile(tile,controller.signal).then(result => {
+      loadTile(tile,controller.signal,light).then(result => {
         if (!result) return
         Object.assign(tile,result)
         group.add(tile.mesh)
@@ -176,5 +196,9 @@ export function scenery(scene,invalidate) {
     }
   }
 
-  return {group,update,elevation}
+  function setLight(sun) {
+    light.value.subVectors(sun.position,sun.target.position).normalize()
+  }
+
+  return {group,update,elevation,setLight}
 }
