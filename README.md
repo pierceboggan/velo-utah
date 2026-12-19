@@ -48,8 +48,9 @@ runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyo
 All routes include road coordinates and elevations for offline riding.
 
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`
-are available under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+The adapted road data in `guardsman.json` and `kamas.json`, and any roadside
+data captured in `roadside.json`, are available under
+[ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
 elevations in meters. Imported files stay on your device. The simulator smooths
@@ -70,6 +71,14 @@ grass, and rocks are approximations. Pick the time of day under Settings → Lig
 aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
 to regenerate `lidar/`, about 21 MiB.
 
+Snow poles and some guardrails are approximated from the route and lidar terrain;
+they are not a survey of road safety features. Steep slopes near the road use a
+rock material. The optional `node scripts/capture-roadside.js` capture queries
+OpenStreetMap for mapped guardrails, traffic signs, road tags, bridges and
+culverts, and writes `roadside.json` for offline use. The capture requires
+access to Overpass. This checkout does not yet include that captured asset, so
+mapped features will appear only after the capture succeeds and the app is rebuilt.
+
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
 the textured 3D capture behind Google Earth, and keeps the rider on the captured
@@ -89,9 +98,10 @@ elevation grid. Building outlines come from
 derived from Microsoft US Building Footprints and OpenStreetMap contributors,
 and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 Building heights are estimated. The aerial photos show tree canopies and other
-roadside details from above; individual trees, facades, and signs lack street-level
-3D detail. The pavement detail follows the GPS centerline, with estimated road
-width. The first online load caches about 63 MiB of scenery for offline riding.
+roadside details from above; individual facades lack street-level 3D detail.
+The pavement detail follows the GPS centerline, with estimated road width.
+Captured road tags do not change the pavement. The first online load caches
+about 63 MiB of scenery for offline riding.
 
 To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`
 and `node scripts/capture-buildings.js`. The capture tools use public data
@@ -168,6 +178,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
+| `land.js`, `roadside*.js` | Lidar terrain and roadside detail placement |
 | `terrain.js` | Coarse elevation samples for the fallback skyline |
 | `vite.config.js`, `sw.js` | Production build and offline asset caching |
 | `*.test.js`, `tests/` | Unit tests and production-browser smoke tests |
