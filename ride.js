@@ -74,7 +74,7 @@ export function course(points) {
     const start = Math.max(0,d-16), end = Math.min(length,d+16)
     return 100*(at(end).y-at(start).y)/(end-start)
   }
-  return {length,gain,path,at,grade,project,unproject}
+  return {length,gain,path,at,grade,project,unproject,points}
 }
 
 export function advance(ride, track, watts, kg, seconds) {

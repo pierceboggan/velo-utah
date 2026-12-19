@@ -47,6 +47,13 @@ from City Hall through Empire Pass (7.47 km) to the pavement at Guardsman Pass
 runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyon.
 All routes include road coordinates and elevations for offline riding.
 
+In Devices → Ride setup, enable the pace partner and choose a target in W/kg
+before starting. Its blue rider follows the same route physics with your starting
+weight. The map shows its distance ahead or behind. The purple translucent past
+ride companion requires the ride-recording integration; when connected, it
+replays the last completed effort on the same route. Companions run offline,
+pause with your ride, and do not affect your speed or trainer resistance.
+
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
 data in `roadside.json`, are available under
