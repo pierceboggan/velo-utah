@@ -23,6 +23,7 @@ export function course(points) {
   const [west,north] = points[0]
   const longitudeScale = 111195*Math.cos(north*Math.PI/180)
   const project = (lon,lat) => ({x:(lon-west)*longitudeScale,z:(north-lat)*111195})
+  const unproject = (x,z) => ({lon:west+x/longitudeScale,lat:north-z/111195})
   const raw = []
   let length = 0
   for (const [lon,lat,y] of points) {
@@ -73,7 +74,7 @@ export function course(points) {
     const start = Math.max(0,d-16), end = Math.min(length,d+16)
     return 100*(at(end).y-at(start).y)/(end-start)
   }
-  return {length,gain,path,at,grade,project}
+  return {length,gain,path,at,grade,project,unproject}
 }
 
 export function advance(ride, track, watts, kg, seconds) {

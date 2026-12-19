@@ -43,6 +43,7 @@ test('route selection resets the ride and updates the route map', async ({page})
   await page.locator('#choose').click()
   await page.getByRole('button',{name:/Kamas Loop/}).click()
   await expect(page.locator('#name')).toHaveText('Kamas Loop')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
   await expect(page.locator('#time')).toHaveText('00:00')
   await expect(page.locator('#distance')).toHaveText('0.00')
   await expect(page.locator('#remaining')).toHaveText('34.02')
@@ -64,6 +65,16 @@ test('GPX import accepts elevations and reports invalid tracks without losing th
   await expect(page.locator('#source')).toHaveText('GPX track')
   await expect(page.locator('#grade')).toHaveText('4.5%')
   await expect(page.locator('#remaining')).toHaveText('0.69')
+})
+
+test('GPX outside the scenery region uses the procedural view', async ({page}) => {
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await page.locator('#choose').click()
+  await page.locator('#file').setInputFiles({
+    name:'Out of region.gpx',mimeType:'application/gpx+xml',
+    buffer:Buffer.from('<gpx><trk><trkseg><trkpt lat="37" lon="-105"><ele>2000</ele></trkpt><trkpt lat="37.01" lon="-105"><ele>2005</ele></trkpt></trkseg></trk></gpx>')
+  })
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','procedural')
 })
 
 test('GPX parser rejects malformed, segmented, and out-of-range routes', async ({page}) => {
@@ -100,6 +111,7 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
   for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
