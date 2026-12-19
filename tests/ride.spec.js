@@ -146,6 +146,28 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#time')).toHaveText('00:00')
 })
 
+test('pace partner is opt-in on both climbs and pauses with the rider', async ({page}) => {
+  test.setTimeout(180000)
+  page.on('dialog',dialog => dialog.accept())
+  for (const route of ['Guardsman Pass','Empire Pass']) {
+    await page.locator('#choose').click()
+    await page.locator('#list').getByRole('button',{name:new RegExp(route)}).click()
+    await expect(page.locator('#paceGap')).toBeHidden()
+    await page.locator('#devices').click()
+    await page.getByLabel('Pace partner').check()
+    await page.getByLabel('Target (W/kg)').fill('3')
+    await expect(page.getByLabel('Past ride')).toBeDisabled()
+    await page.getByRole('button',{name:'Close',exact:true}).first().click()
+    await page.getByRole('button',{name:'Start ride',exact:true}).click()
+    await expect(page.locator('#paceGap')).toContainText('Pace partner:')
+    await page.waitForTimeout(1000)
+    await page.getByRole('button',{name:'Pause',exact:true}).click()
+    const gap = await page.locator('#paceGap').textContent()
+    await page.waitForTimeout(500)
+    await expect(page.locator('#paceGap')).toHaveText(gap)
+  }
+})
+
 test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready

@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace} from './ride-recording.js'
+import {createCompanions} from './companions.js'
+import {course} from './ride.js'
 
 function storage() {
   const entries = new Map()
@@ -50,4 +52,16 @@ test('storage errors and recording limits surface without discarding the previou
   globalThis.localStorage.setItem = () => { throw Error('quota exceeded') }
   assert.throws(() => finishRide(ride,true),/quota exceeded/)
   assert.deepEqual(loadRideState().checkpoint,ride)
+})
+
+test('completed route recordings are available to the companion replay', async () => {
+  storage()
+  const track = course(points)
+  const ride = activity()
+  ride.samples[1].distanceMeters = track.length
+  finishRide(ride,true)
+  const companions = createCompanions({readLastCompletedTrace})
+  assert.equal(await companions.select(points,track.length,routeKeyForPoints(points)),true)
+  companions.start({past:true})
+  assert.equal(companions.positions(5).past,track.length/2)
 })

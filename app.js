@@ -4,8 +4,9 @@ import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
 import {routeKeyForPoints} from './route-identity.js'
-import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,MAX_SAMPLES} from './ride-recording.js'
+import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
+import {createCompanions} from './companions.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -22,7 +23,9 @@ function createWorld() {
   }
 }
 const draw = createWorld()
+const companions = createCompanions({readLastCompletedTrace})
 let track, ride, running = false, project, selected, activity, latest
+let selection = 0, traceAvailable = false, started = false
 let resistance, lastGrade, lastWrite = 0, writing = false
 let storageError = ''
 const devices = {}
@@ -96,6 +99,9 @@ function complete(completed) {
     storageError = ''
     actions()
     text('ride','Ride again')
+    started = false
+    companionControls(false)
+    if (completed) refreshTrace()
     message(completed ? `Finished in ${formatTime(ride.time)}` : 'Ride ended. Download the FIT file when ready.')
   } catch (error) {
     storageFailure(error)
@@ -133,8 +139,33 @@ function marker(id,d) {
 
 function reset() {
   ride = {distance:0,time:0,speed:0}
+  started = false
+  companions.start({})
+  companionControls(false)
   text('ride','Start ride')
   if (!storageError) message('')
+}
+
+function companionControls(locked) {
+  $('paceEnabled').disabled = locked
+  $('paceTarget').disabled = locked || !$('paceEnabled').checked
+  $('pastEnabled').disabled = locked || !traceAvailable
+}
+
+function refreshTrace() {
+  const request = ++selection
+  traceAvailable = false
+  companionControls(started && ride.distance < track.length)
+  text('pastStatus','Checking for a completed ride...')
+  companions.select(track.points,track.length,selected.key).then(available => {
+    if (request !== selection) return
+    traceAvailable = available
+    text('pastStatus',available ? 'Last completed ride available for this route.' : 'No completed ride for this route yet.')
+    companionControls(started && ride.distance < track.length)
+  }).catch(error => {
+    if (request !== selection) return
+    text('pastStatus',`Could not load past ride: ${error.message}`)
+  })
 }
 
 function select(route, imported, restoring = false) {
@@ -153,6 +184,9 @@ function select(route, imported, restoring = false) {
   reset()
   track = imported ?? course(route.points)
   selected = {name:route.name,points:track.points,key:routeKeyForPoints(track.points),imported:!!imported}
+  traceAvailable = false
+  $('pastEnabled').checked = false
+  refreshTrace()
   text('name',route.name)
   text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
   chart()
@@ -189,6 +223,7 @@ $('devices').onclick = () => {
   text('error','')
   $('settings').showModal()
 }
+$('paceEnabled').onchange = () => companionControls(started && ride.distance < track.length)
 
 function clearControl() {
   resistance = null
@@ -327,8 +362,13 @@ $('ride').onclick = () => {
     $('kg').reportValidity()
     return
   }
+  if (!activity && (ride.distance || ride.time)) reset()
+  if (!started && $('paceEnabled').checked && !$('paceTarget').checkValidity()) {
+    $('settings').showModal()
+    $('paceTarget').reportValidity()
+    return
+  }
   if (!activity) {
-    if (ride.distance || ride.time) reset()
     activity = {routeKey:selected.key,routeName:selected.name,points:selected.points,imported:selected.imported,
       startedAt:Date.now(),samples:[],events:[]}
     mark('start')
@@ -344,6 +384,13 @@ $('ride').onclick = () => {
       activity.samples.pop()
       return
     }
+  }
+  if (!started) {
+    companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
+      kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
+    companions.step(track,ride.time)
+    started = true
+    companionControls(true)
   }
   running = true
   if (!storageError) message('')
@@ -405,7 +452,9 @@ function frame(now) {
     if (!storageError) message('Waiting for trainer power. Pedal, then resume.')
   }
   if (running) {
+    const previousTime = ride.time
     advance(ride,track,watts,$('kg').valueAsNumber,dt)
+    companions.step(track,ride.time-previousTime)
     if (ride.distance >= track.length) {
       pause()
       ride.speed = 0
@@ -419,6 +468,15 @@ function frame(now) {
     }
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
+  const positions = companions.positions(ride.time)
+  for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
+    const distance = positions[kind]
+    $(kind+'Gap').hidden = distance === null
+    if (distance !== null) {
+      const gap = Math.round(distance-d)
+      text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+    }
+  }
   if (running && resistance && !writing && now-lastWrite >= 1000 && Math.abs(lastGrade-grade) >= .2)
     setGrade(grade)
   text('watts',watts ?? '--')
@@ -433,7 +491,7 @@ function frame(now) {
   text('grade',grade.toFixed(1)+'%')
   marker('location',d)
   $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
-  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'))
+  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
   requestAnimationFrame(frame)
 }
 try {
