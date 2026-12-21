@@ -72,11 +72,34 @@ where available. Use this for indoor riding only.
 Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
 and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
 each tree sits at a real lidar crown, with its measured height and crown width. The
-2023 Forest Service collection supplies the classified vegetation, and the 2018 statewide
-collections fill gaps. Ground cover, materials, and lighting are generated, so species,
-grass, and rocks are approximations. Pick the time of day under Settings → Lighting. The
-aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
-to regenerate `lidar/`, about 21 MiB.
+2023 Forest Service collection supplies classified vegetation. It informs the conifer,
+aspen, and scrub render groups through vertical and radial crown profiles and return
+penetration. Sparse crowns lean more on elevation, crown shape, and south-facing slope.
+The 2018 statewide collections fill gaps and use the existing canopy-height rule,
+since their unclassified returns did not support the same scoring. First-return
+intensity is normalized to the source flight's 10th and 90th percentiles and logged
+as a diagnostic. Near conifers have branch
+whorls and crossed sprays; the distant trees use the same simplified mesh as before.
+[See the close-up comparison from below.](docs/conifer-comparison.jpg)
+
+Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS. This
+downloads a large set of LAZ files and decodes the 2023 nodes twice. Set `LIDAR_CACHE`
+to a local scratch directory to reuse the LAZ downloads across passes and runs.
+Set `LIDAR_OUTPUT` to a new directory to stage a capture without touching the bundled
+tiles. By default the script stages every tile first and keeps the existing data if
+the new set is missing any previously bundled tile. Tile format is unchanged.
+
+For a stand-level check, run `node scripts/compare-lidar-stands.js <tile-directory> evaluation`.
+The fixed, separate `calibration` and `evaluation` sites use the
+[LANDFIRE 2023 Existing Vegetation Type](https://landfire.gov/node/5878) 30 m map.
+One calibration site sits outside the bundled corridor. It was sampled directly from
+the 2023 flight for calibration. The comparison counts crowns within 22 m of each point.
+Reference pixels describe a
+vegetation community, so the resulting agreement measures stand composition rather
+than individual-tree accuracy. There are no independent scrub labels in this sample.
+
+Ground cover, materials, and lighting are generated. Pick the time of day under
+Settings → Lighting. The aerial tiles below still render the distant landscape.
 
 Snow poles and some guardrails are approximated from the route and lidar terrain;
 they are not a survey of road safety features. Steep slopes near the road use a

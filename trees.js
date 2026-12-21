@@ -439,20 +439,31 @@ function conifer(far) {
     const az = j*Math.PI/3+.2, du = V(Math.cos(az),0,Math.sin(az)), tw = Rc*2.15
     card(m,V(0,(base*.5+H*1.01)/2,0).addScaledVector(du,-tw/2),du,V(0,-1,0),tw,H*1.01-base*.5,'tip',1,null,shade())
   }
-  const levels = far ? 7 : 42
+  const levels = far ? 7 : 34
   for (let k = 0; k < levels; k++) {
     const t = (k+.3+r()*.5)/levels*.94, y = base+t*(top-base), rr = radAt(t)
-    const n = far ? 4 : Math.max(3,Math.round(8-t*4))
+    const n = far ? 4 : Math.max(3,Math.round(6-t*2))
     for (let j = 0; j < n; j++) {
       const az = k*2.4+j*TAU/n+(r()-.5)*.8, droop = -(.12+.42*(1-t))*(.6+r()*.7)
       const du = V(Math.cos(az)*Math.cos(droop),Math.sin(droop),Math.sin(az)*Math.cos(droop))
       const dv0 = V(-Math.sin(az),0,Math.cos(az)), roll = (r() < .5 ? -1 : 1)*(.2+r()*(far ? .7 : 1.1))
       const dv = dv0.applyAxisAngle(du,roll)
       const len = rr*(.85+r()*.35)+.3, wid = len*(far ? .7 : .5)*(.85+r()*.3)
-      const lift = len*(.08+.14*r())
+      const lift = len*(.08+.14*r()), origin = V(Math.cos(az)*.08,y,Math.sin(az)*.08)
       const jit = randDir(r).multiplyScalar(.18)
-      card(m,V(Math.cos(az)*.08,y,Math.sin(az)*.08),du,dv,len,wid,far ? 'conMass' : 'spray',far ? 1 : 2,
+      card(m,origin,du,dv,len,wid,far ? 'conMass' : 'spray',far ? 1 : 2,
         s => V(0,lift*s*s*2-lift*s*.4,0),shade(jit))
+      if (!far) {
+        const cross = dv.clone().applyAxisAngle(du,Math.PI/2)
+        const start = origin.clone().addScaledVector(du,len*.12)
+        card(m,start,du,cross,len*.8,wid*.85,'spray',1,
+          s => V(0,lift*(.1+s*s),0),shade(jit))
+        if (k%2===0) {
+          const end = origin.clone().addScaledVector(du,len*.82).add(V(0,lift*.8,0))
+          tube(m,[origin,end],[.035*(1-t)+.008,.006],3,'conBark',
+            v => [.45,[0,.11*Math.pow(v.y/H,2),0]])
+        }
+      }
     }
   }
   // crown core fill so you can't see sky straight through the tree
