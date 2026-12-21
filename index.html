@@ -45,6 +45,11 @@
       <div><small>Remaining</small><strong id="remaining"></strong> mi</div>
       <button class="primary" id="ride">Start ride</button>
     </div>
+    <div class="ride-actions">
+      <button id="endRide" hidden>End ride</button>
+      <button id="discardRide" hidden>Discard ride</button>
+      <button id="downloadRide" hidden>Download FIT</button>
+    </div>
     <svg id="profile" viewBox="0 0 800 48" preserveAspectRatio="none" aria-label="Elevation profile">
       <path id="elevation" fill="#446173" stroke="#a8c7d4" stroke-width="1.5"/>
       <path id="progress" stroke="#ff713d" stroke-width="4"/>
@@ -74,7 +79,7 @@
   <dialog id="routes">
     <form method="dialog"><button aria-label="Close">&times;</button></form>
     <h2>Choose a route</h2>
-    <p>Changing routes resets your ride.</p>
+    <p>Changing routes discards the current unfinished ride.</p>
     <div id="list"></div>
     <label class="import">Import GPX with elevation<input id="file" type="file" accept=".gpx"></label>
     <p id="fileError" role="alert"></p>

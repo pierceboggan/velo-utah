@@ -3,6 +3,9 @@ import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
+import {routeKeyForPoints} from './route-identity.js'
+import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
+import {encodeRecordedRide} from './fit-export.js'
 import {createCompanions} from './companions.js'
 
 const $ = id => document.getElementById(id)
@@ -20,19 +23,89 @@ function createWorld() {
   }
 }
 const draw = createWorld()
-// Recording integration supplies readLastCompletedTrace here and selected.key to select().
-const traceSource = {}
-const companions = createCompanions(traceSource)
-const traceSourceAvailable = !!traceSource.readLastCompletedTrace
-let track, ride, running = false, project
+const companions = createCompanions({readLastCompletedTrace})
+let track, ride, running = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
 let resistance, lastGrade, lastWrite = 0, writing = false
+let storageError = ''
 const devices = {}
 const readings = {}
 
 function message(value) {
   text('notice',value)
   $('notice').hidden = !value
+}
+
+function storageFailure(error) {
+  storageError = `Ride could not be saved: ${error.message}`
+  message(storageError)
+}
+
+function actions() {
+  $('endRide').hidden = !activity
+  $('discardRide').hidden = !activity
+  $('downloadRide').hidden = !latest
+}
+
+function checkpoint() {
+  if (!activity) return true
+  try {
+    saveCheckpoint(activity)
+    storageError = ''
+    return true
+  } catch (error) {
+    storageFailure(error)
+    return false
+  }
+}
+
+function sample(now = Date.now()) {
+  const point = track.at(ride.distance)
+  const {lon,lat} = track.unproject(point.x,point.z)
+  const fresh = key => performance.now()-readings[key]?.at < 4000 ? readings[key].value : undefined
+  const record = {
+    timestamp:now,elapsedSeconds:ride.time,distanceMeters:ride.distance,
+    latitude:lat,longitude:lon,altitude:point.y,speed:ride.speed
+  }
+  if (devices.trainer) {
+    const power = fresh('power'), cadence = fresh('cadence')
+    if (power !== undefined) record.power = power
+    if (cadence !== undefined) record.cadence = cadence
+  }
+  const heart = fresh('heart')
+  if (devices.heart && heart !== undefined) record.heartRate = heart
+  activity.samples.push(record)
+}
+
+function mark(type) {
+  const timestamp = Date.now()
+  sample(timestamp)
+  activity.events.push({timestamp,type})
+}
+
+function complete(completed) {
+  if (!activity) return
+  const finished = structuredClone(activity)
+  const point = track.at(ride.distance), {lon,lat} = track.unproject(point.x,point.z)
+  const timestamp = Date.now()
+  finished.samples.push({timestamp,elapsedSeconds:ride.time,distanceMeters:ride.distance,
+    latitude:lat,longitude:lon,altitude:point.y,speed:ride.speed})
+  finished.events.push({timestamp,type:'stop'})
+  finished.completed = completed
+  try {
+    finishRide(finished,completed)
+    latest = finished
+    activity = null
+    storageError = ''
+    actions()
+    text('ride','Ride again')
+    started = false
+    companionControls(false)
+    if (completed) refreshTrace()
+    message(completed ? `Finished in ${formatTime(ride.time)}` : 'Ride ended. Download the FIT file when ready.')
+  } catch (error) {
+    storageFailure(error)
+  }
 }
 
 function chart() {
@@ -70,7 +143,7 @@ function reset() {
   companions.start({})
   companionControls(false)
   text('ride','Start ride')
-  message('')
+  if (!storageError) message('')
 }
 
 function companionControls(locked) {
@@ -79,28 +152,46 @@ function companionControls(locked) {
   $('pastEnabled').disabled = locked || !traceAvailable
 }
 
-function select(route, imported) {
-  pause()
-  track = imported ?? course(route.points)
+function refreshTrace() {
+  const request = ++selection
   traceAvailable = false
-  $('pastEnabled').checked = false
-  reset()
-  const selected = ++selection
-  text('pastStatus',traceSourceAvailable ? 'Checking for a completed ride...' : 'Past rides will be available when recording is connected.')
-  companions.select(track.points,track.length).then(available => {
-    if (selected !== selection) return
+  companionControls(started && ride.distance < track.length)
+  text('pastStatus','Checking for a completed ride...')
+  companions.select(track.points,track.length,selected.key).then(available => {
+    if (request !== selection) return
     traceAvailable = available
-    text('pastStatus',available ? 'Last completed ride available for this route.' :
-      traceSourceAvailable ? 'No completed ride for this route yet.' : 'Past rides will be available when recording is connected.')
+    text('pastStatus',available ? 'Last completed ride available for this route.' : 'No completed ride for this route yet.')
     companionControls(started && ride.distance < track.length)
   }).catch(error => {
-    if (selected !== selection) return
+    if (request !== selection) return
     text('pastStatus',`Could not load past ride: ${error.message}`)
   })
+}
+
+function select(route, imported, restoring = false) {
+  pause()
+  if (activity && !restoring) {
+    if (!confirm('Changing routes discards your unfinished ride. Continue?')) return false
+    try {
+      discardCheckpoint()
+      activity = null
+      actions()
+    } catch (error) {
+      storageFailure(error)
+      return false
+    }
+  }
+  reset()
+  track = imported ?? course(route.points)
+  selected = {name:route.name,points:track.points,key:routeKeyForPoints(track.points),imported:!!imported}
+  traceAvailable = false
+  $('pastEnabled').checked = false
+  refreshTrace()
   text('name',route.name)
   text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
   chart()
   $('routes').close()
+  return true
 }
 
 for (const route of routes) {
@@ -229,6 +320,10 @@ for (const kind of ['trainer','heart']) {
 function pause() {
   if (!running) return
   running = false
+  if (activity) {
+    mark('stop')
+    checkpoint()
+  }
   cinema(false)
   setGrade(0)
   text('ride','Resume')
@@ -258,26 +353,79 @@ document.addEventListener('keydown',event => {
 })
 $('ride').onclick = () => {
   if (running) return pause()
+  if (activity && activity.samples.length >= MAX_SAMPLES-3) {
+    message('Ride recording limit reached. End the ride to save it.')
+    return
+  }
   if (!$('kg').checkValidity()) {
     $('settings').showModal()
     $('kg').reportValidity()
     return
   }
-  if (ride.distance >= track.length) reset()
-  if (!started) {
-    if ($('paceEnabled').checked && !$('paceTarget').checkValidity()) {
-      $('settings').showModal()
-      $('paceTarget').reportValidity()
+  if (!activity && (ride.distance || ride.time)) reset()
+  if (!started && $('paceEnabled').checked && !$('paceTarget').checkValidity()) {
+    $('settings').showModal()
+    $('paceTarget').reportValidity()
+    return
+  }
+  if (!activity) {
+    activity = {routeKey:selected.key,routeName:selected.name,points:selected.points,imported:selected.imported,
+      startedAt:Date.now(),samples:[],events:[]}
+    mark('start')
+    if (!checkpoint()) {
+      activity = null
       return
     }
+    actions()
+  } else {
+    mark('start')
+    if (!checkpoint()) {
+      activity.events.pop()
+      activity.samples.pop()
+      return
+    }
+  }
+  if (!started) {
     companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
       kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
+    companions.step(track,ride.time)
     started = true
     companionControls(true)
   }
   running = true
-  message('')
+  if (!storageError) message('')
   text('ride','Pause')
+}
+$('endRide').onclick = () => {
+  pause()
+  if (activity && confirm('End this ride and keep it for FIT download?')) complete(false)
+}
+$('discardRide').onclick = () => {
+  pause()
+  if (!activity || !confirm('Discard this unfinished ride?')) return
+  try {
+    discardCheckpoint()
+    activity = null
+    storageError = ''
+    reset()
+    actions()
+  } catch (error) {
+    storageFailure(error)
+  }
+}
+$('downloadRide').onclick = () => {
+  if (!latest) return
+  try {
+    const bytes = encodeRecordedRide(latest)
+    const url = URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${latest.routeName.replace(/[^a-z0-9_-]+/gi,'-') || 'ride'}.fit`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url),1000)
+  } catch (error) {
+    message(`FIT download failed: ${error.message}`)
+  }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause()
@@ -301,7 +449,7 @@ function frame(now) {
   const cadence = devices.trainer ? fresh('cadence') : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
   if (running && watts === undefined) {
     pause()
-    message('Waiting for trainer power. Pedal, then resume.')
+    if (!storageError) message('Waiting for trainer power. Pedal, then resume.')
   }
   if (running) {
     const previousTime = ride.time
@@ -310,9 +458,13 @@ function frame(now) {
     if (ride.distance >= track.length) {
       pause()
       ride.speed = 0
-      text('ride','Ride again')
-      message(`Finished in ${formatTime(ride.time)}`)
-      companionControls(false)
+      complete(true)
+    } else if (activity.samples.length >= MAX_SAMPLES-3) {
+      pause()
+      if (!storageError) message('Ride recording limit reached. End the ride to save it.')
+    } else if (ride.time-activity.samples.at(-1).elapsedSeconds >= 5) {
+      sample()
+      if (!checkpoint()) pause()
     }
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
@@ -342,7 +494,33 @@ function frame(now) {
   draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
   requestAnimationFrame(frame)
 }
-select(routes[0])
+try {
+  const saved = loadRideState()
+  latest = saved.latest
+  if (saved.checkpoint) {
+    const savedRide = saved.checkpoint
+    const restoredTrack = course(savedRide.points)
+    const lastSample = savedRide.samples.at(-1)
+    if (savedRide.routeKey !== routeKeyForPoints(savedRide.points) || !lastSample ||
+        !Number.isFinite(lastSample.distanceMeters) || lastSample.distanceMeters < 0 ||
+        lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
+        lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
+      throw Error('Saved ride checkpoint is invalid.')
+    select({name:savedRide.routeName,points:savedRide.points},savedRide.imported ? restoredTrack : undefined,true)
+    ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
+    activity = savedRide
+    if (activity.events.at(-1)?.type === 'start') {
+      activity.events.push({timestamp:lastSample.timestamp,type:'stop'})
+      checkpoint()
+    }
+    text('ride','Resume')
+    if (!storageError) message('Ride recovered and paused. Select Resume to continue.')
+  } else select(routes[0])
+} catch (error) {
+  select(routes[0])
+  storageFailure(error)
+}
+actions()
 requestAnimationFrame(frame)
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(error => message(`Offline setup failed: ${error.message}`))

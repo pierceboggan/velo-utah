@@ -41,6 +41,7 @@ test('route selection resets the ride and updates the route map', async ({page})
   await expect(page.locator('#time')).not.toHaveText('00:00')
   const original = await page.locator('#line').getAttribute('d')
   await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
   await page.getByRole('button',{name:/Kamas Loop/}).click()
   await expect(page.locator('#name')).toHaveText('Kamas Loop')
   await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
@@ -49,6 +50,47 @@ test('route selection resets the ride and updates the route map', async ({page})
   await expect(page.locator('#remaining')).toHaveText('34.02')
   await expect(page.locator('#line')).not.toHaveAttribute('d',original)
   await expect(page.getByRole('button',{name:'Start ride',exact:true})).toBeVisible()
+})
+
+test('imported ride recovers paused and can be ended or discarded', async ({page}) => {
+  await page.locator('#choose').click()
+  await page.locator('#file').setInputFiles({
+    name:'Recovery.gpx',mimeType:'application/gpx+xml',
+    buffer:Buffer.from('<gpx><trk><trkseg><trkpt lat="40.6" lon="-111.5"><ele>2000</ele></trkpt><trkpt lat="40.61" lon="-111.5"><ele>2050</ele></trkpt></trkseg></trk></gpx>')
+  })
+  await page.locator('#ride').click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await page.locator('#ride').click()
+  const progress = await page.locator('#progress').getAttribute('d')
+  const time = await page.locator('#time').textContent()
+  await page.reload()
+  await expect(page.locator('#name')).toHaveText('Recovery')
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#time')).toHaveText(time)
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await page.waitForTimeout(1100)
+  await expect(page.locator('#time')).toHaveText(time)
+  await page.locator('#ride').click()
+  await expect(page.locator('#time')).not.toHaveText(time)
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#endRide').click()
+  await expect(page.locator('#downloadRide')).toBeVisible()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#downloadRide').click()
+  ])
+  expect(download.suggestedFilename()).toBe('Recovery.fit')
+  const file = await download.createReadStream()
+  const chunks = []
+  for await (const chunk of file) chunks.push(chunk)
+  expect(Buffer.concat(chunks).subarray(8,12).toString()).toBe('.FIT')
+  await page.reload()
+  await expect(page.locator('#downloadRide')).toBeVisible()
+  await page.locator('#ride').click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#discardRide').click()
+  await page.reload()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
 })
 
 test('GPX import accepts elevations and reports invalid tracks without losing the route', async ({page}) => {
@@ -106,6 +148,7 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
 
 test('pace partner is opt-in on both climbs and pauses with the rider', async ({page}) => {
   test.setTimeout(180000)
+  page.on('dialog',dialog => dialog.accept())
   for (const route of ['Guardsman Pass','Empire Pass']) {
     await page.locator('#choose').click()
     await page.locator('#list').getByRole('button',{name:new RegExp(route)}).click()

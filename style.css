@@ -43,6 +43,8 @@ small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font
 footer { bottom:24px; left:50%; transform:translateX(-50%); width:min(780px,94vw); overflow:hidden }
 .metrics { padding:16px 24px 8px }
 .metrics small { margin-bottom:4px }
+.ride-actions { display:flex; justify-content:flex-end; gap:8px; padding:0 24px 8px; flex-wrap:wrap }
+.ride-actions button { padding:7px 10px; font-size:12px }
 .primary { background:var(--accent); color:#101c28; font-size:16px; min-width:140px; padding:16px }
 #profile { display:block; height:46px; width:100% }
 dialog { border-radius:20px; padding:26px; width:min(410px,95vw); max-height:90vh; overflow:auto }
