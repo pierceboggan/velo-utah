@@ -1,5 +1,8 @@
 import {defineConfig} from 'vite'
-import {readFileSync} from 'node:fs'
+import {readdirSync, readFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {join, relative, sep} from 'node:path'
+import {fileURLToPath} from 'node:url'
 
 export default defineConfig({
   plugins:[{
@@ -7,10 +10,24 @@ export default defineConfig({
     apply:'build',
     enforce:'post',
     generateBundle(_,bundle) {
-      const files = ['/', '/mark.svg', '/manifest.webmanifest',
-        ...Object.keys(bundle).filter(name => name.startsWith('assets/')).map(name => '/'+name)]
+      const publicDir = fileURLToPath(new URL('./public/',import.meta.url))
+      const publicFiles = readdirSync(publicDir,{recursive:true,withFileTypes:true})
+        .filter(entry => entry.isFile())
+        .map(entry => '/'+relative(publicDir,join(entry.parentPath,entry.name)).split(sep).join('/'))
+        .sort()
+      const shell = ['/', ...publicFiles], tiles = []
+      for (const name of Object.keys(bundle)) {
+        if (!name.startsWith('assets/')) continue
+        const paths = /\.(lid|bin)$/.test(name) ? tiles : shell
+        paths.push('/'+name)
+      }
       const source = readFileSync(new URL('./sw.js',import.meta.url),'utf8')
-      this.emitFile({type:'asset',fileName:'sw.js',source:`const files = ${JSON.stringify(files)};\n${source}`})
+      const manifest = JSON.stringify({shell:shell.sort(),tiles:tiles.sort()})
+      const hash = createHash('sha256').update(manifest).update(source).update(bundle['index.html'].source)
+      for (const path of publicFiles) hash.update(readFileSync(join(publicDir,path.slice(1))))
+      const version = hash.digest('hex')
+      this.emitFile({type:'asset',fileName:'sw.js',source:
+        `const manifest = ${manifest};\nconst version = ${JSON.stringify(version)};\n${source}`})
     }
   }]
 })

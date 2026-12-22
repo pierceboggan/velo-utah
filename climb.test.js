@@ -59,7 +59,7 @@ test('remaining gain includes climbs after a descent and clamps completed progre
 
 test('only bundled pass endpoints have summit metadata', () => {
   for (const route of routes) {
-    assert.equal(Boolean(route.summit),route.name !== 'Kamas Loop')
+    assert.equal(Boolean(route.summit),['Guardsman Pass','Empire Pass'].includes(route.name))
     const track = course(route.points)
     const preview = routePreview(track)
     assert.ok(preview.gain>0)

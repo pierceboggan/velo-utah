@@ -1,6 +1,6 @@
 import {routes,course,readGPX,advance} from './ride.js'
 import {routePreview,routeRemaining} from './climb.js'
-import {connect} from './devices.js'
+import {connect,GradeNotConfirmed} from './devices.js'
 import {world} from './world.js'
 import {presets,defaultLighting} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
@@ -38,6 +38,7 @@ function createWorld() {
     throw error
   }
 }
+let graphicsLost = false, notice = ''
 const draw = createWorld()
 const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}`))
 const companions = createCompanions({readLastCompletedTrace})
@@ -53,7 +54,7 @@ if (new URLSearchParams(location.search).get('test')==='1') {
     stats:draw.stats,cells:draw.cellArrays,loadRideState
   }
 }
-let resistance, lastGrade, lastWrite = 0, writing = false
+let resistance, lastGrade, lastWrite = 0, controlAttempt, restoreResistance = false
 let storageError = ''
 let storageBusy = false
 const devices = {}
@@ -63,10 +64,23 @@ const fresh = (key,now = performance.now()) => now-readings[key]?.at < 4000 ? re
 
 function waitForTrainer() {
   waitingForPower = true
-  if (!storageError) message(devices.trainer ? 'Waiting for trainer power. Pedal, then resume.' : 'Trainer disconnected. Reconnect, or choose manual power in Devices.')
+  if (!storageError) message(
+    !devices.trainer ? 'Trainer disconnected. Reconnect, or choose manual power in Devices.' :
+    !devices.trainer.connected ? 'Reconnecting trainer. You can choose manual power in Devices.' :
+    controlAttempt ? 'Setting trainer resistance. Resume when ready.' :
+    'Waiting for trainer power. Pedal, then resume.'
+  )
 }
 
 function message(value) {
+  notice = value
+  updateNotice()
+}
+
+function updateNotice() {
+  const value = graphicsLost
+    ? ['3D graphics interrupted. Waiting for recovery. Reload if the scene stays blank.',storageError].filter(Boolean).join(' ')
+    : notice
   text('notice',value)
   $('notice').hidden = !value
 }
@@ -84,7 +98,8 @@ function actions() {
 
 function setStorageBusy(busy) {
   storageBusy = busy
-  for (const id of ['ride','endRide','discardRide','choose','workoutChoose']) $(id).disabled = busy
+  for (const id of ['endRide','discardRide','choose','workoutChoose']) $(id).disabled = busy
+  $('ride').disabled = busy || graphicsLost
 }
 
 function requestPersistentStorage() {
@@ -243,7 +258,7 @@ function select(route,imported) {
   $('pastEnabled').checked = false
   refreshTrace()
   text('name',route.name)
-  text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
+  text('source',imported ? 'GPX track' : `${route.source ?? 'BRouter'} · © OpenStreetMap contributors`)
   text('routePreview',previewText(track))
   text('remainingLabel',route.summit && !imported ? 'To summit' : 'Route distance left')
   text('gainRemainingLabel',route.summit && !imported ? 'Gain to summit' : 'Route gain left')
@@ -322,63 +337,92 @@ $('paceEnabled').onchange = () => companionControls(started && ride.distance < t
 
 function clearControl() {
   resistance = null
+  controlAttempt = null
   $('control').checked = false
   lastGrade = undefined
 }
 async function setGrade(value) {
   const send = resistance
   if (!send) return
-  writing = true
   lastGrade = value
   lastWrite = performance.now()
   try {
     await send(value)
   } catch (error) {
     if (send === resistance) {
+      if (error instanceof GradeNotConfirmed) {
+        if (lastGrade === value) lastGrade = undefined
+        text('error',error.message)
+        if (!running && value === 0 && !storageError)
+          message('Flat resistance is unconfirmed. Stop pedaling if the load feels wrong.')
+        return
+      }
       clearControl()
       pause()
       devices.trainer?.disconnect()
       message(`Check trainer resistance. ${error.message}`)
       text('error',error.message)
     }
-  } finally {
-    writing = false
   }
 }
-$('control').onchange = async () => {
-  const trainer = devices.trainer
+async function enableResistance(trainer) {
+  const attempt = controlAttempt = Symbol()
   $('control').disabled = true
   try {
-    if ($('control').checked) {
-      const send = await trainer.control()
-      if (devices.trainer !== trainer) return
-      resistance = send
-      await setGrade(0)
-    } else {
-      await setGrade(0)
-      clearControl()
-    }
+    const send = await trainer.control()
+    if (controlAttempt !== attempt) return
+    resistance = send
+    await setGrade(0)
   } catch (error) {
-    clearControl()
+    if (controlAttempt !== attempt) return
+    resistance = null
+    $('control').checked = false
     text('error',error.message)
     message('Could not enable resistance. Check trainer settings.')
   } finally {
-    $('control').disabled = !devices.trainer
+    if (controlAttempt === attempt) {
+      controlAttempt = null
+      $('control').disabled = !trainer.connected
+      if (waitingForPower && !$('error').textContent) waitForTrainer()
+    }
   }
+}
+$('control').onchange = async () => {
+  text('error','')
+  if ($('control').checked) {
+    await enableResistance(devices.trainer)
+  } else {
+    const send = resistance
+    $('control').disabled = true
+    await setGrade(0)
+    if (send === resistance) {
+      clearControl()
+      $('control').disabled = !devices.trainer?.connected
+    }
+  }
+}
+function clearTrainerReadings() {
+  clearControl()
+  pause()
+  delete readings.power
+  delete readings.cadence
+  $('control').disabled = true
+  $('manual').hidden = false
 }
 for (const kind of ['trainer','heart']) {
   const button = $(kind)
   const hint = $(kind+'Text').textContent
   button.onclick = async () => {
     text('error','')
-    if (devices[kind]) {
-      if (kind === 'trainer') await setGrade(0)
-      devices[kind]?.disconnect()
-      return
-    }
     button.disabled = true
     let device
     try {
+      if (devices[kind]) {
+        const paired = devices[kind]
+        if (kind === 'trainer') await setGrade(0)
+        paired.disconnect()
+        return
+      }
       device = await connect(kind, data => {
         if (device && devices[kind] !== device) return
         for (const [key,value] of Object.entries(data)) readings[key] = {value,at:performance.now()}
@@ -386,12 +430,8 @@ for (const kind of ['trainer','heart']) {
         if (!device || devices[kind] !== device) return
         delete devices[kind]
         if (kind === 'trainer') {
-          clearControl()
-          pause()
-          delete readings.power
-          delete readings.cadence
-          $('control').disabled = true
-          $('manual').hidden = false
+          restoreResistance = false
+          clearTrainerReadings()
         } else delete readings.heart
         text(kind,'Connect')
         text(kind+'Text',hint)
@@ -399,6 +439,25 @@ for (const kind of ['trainer','heart']) {
           waitingForPower = true
           if (!storageError) message(`${reason} Reconnect, or choose manual power in Devices.`)
         } else message(reason)
+      }, {
+        reconnecting:() => {
+          if (!device || devices.trainer !== device) return
+          restoreResistance = $('control').checked
+          clearTrainerReadings()
+          text(kind,'Cancel reconnect')
+          waitForTrainer()
+        },
+        reconnected:() => {
+          if (devices.trainer !== device) return
+          text(kind,'Disconnect')
+          text('error','')
+          $('manual').hidden = true
+          $('control').checked = restoreResistance
+          $('control').disabled = false
+          if (restoreResistance) void enableResistance(device)
+          restoreResistance = false
+          waitForTrainer()
+        }
       })
       devices[kind] = device
       text(kind,'Disconnect')
@@ -422,6 +481,7 @@ for (const kind of ['trainer','heart']) {
 }
 
 $('manual').onclick = () => {
+  if (!devices.trainer?.connected) devices.trainer?.disconnect()
   trainerMode = false
   waitingForPower = false
   $('manual').hidden = true
@@ -441,6 +501,19 @@ function pause() {
   setGrade(0)
   text('ride','Resume')
 }
+$('scene').addEventListener('webglcontextlost',event => {
+  event.preventDefault()
+  graphicsLost = true
+  $('ride').disabled = true
+  if (running) pause()
+  else checkpoint()
+  updateNotice()
+})
+$('scene').addEventListener('webglcontextrestored',() => {
+  graphicsLost = false
+  $('ride').disabled = storageBusy
+  updateNotice()
+})
 function cinema(enabled) {
   document.body.classList.toggle('cinema',enabled)
   $('cinema').setAttribute('aria-label',enabled ? 'Show ride data' : 'Hide ride data')
@@ -492,13 +565,13 @@ document.addEventListener('keydown',event => {
   }
 })
 async function toggleRide(event) {
-  if (storageBusy) return
+  if (storageBusy || graphicsLost) return
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
     return
   }
-  if (trainerMode && (!devices.trainer || fresh('power') === undefined)) {
+  if (trainerMode && (!devices.trainer?.connected || controlAttempt || fresh('power') === undefined)) {
     waitForTrainer()
     return
   }
@@ -604,14 +677,14 @@ let last = performance.now()
 function frame(now) {
   const dt = Math.max(0,Math.min((now-last)/1000,.5))
   last = now
-  const watts = trainerMode ? devices.trainer ? fresh('power',now) : undefined : Number($('power').value)
+  const watts = trainerMode ? devices.trainer?.connected ? fresh('power',now) : undefined : Number($('power').value)
   const cadence = trainerMode ? fresh('cadence',now) : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
   if (running && watts === undefined) {
     pause()
     waitForTrainer()
   }
   if (trainerMode && !running && watts === undefined && !waitingForPower) waitForTrainer()
-  if (waitingForPower && devices.trainer && watts !== undefined) {
+  if (waitingForPower && !controlAttempt && watts !== undefined) {
     waitingForPower = false
     if (!storageError) message('Trainer power ready. Resume when ready.')
   }
@@ -644,7 +717,7 @@ function frame(now) {
       text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
     }
   }
-  if (running && resistance && !writing && now-lastWrite >= 1000 && Math.abs(lastGrade-grade) >= .2)
+  if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
     setGrade(grade)
   text('watts',watts ?? '--')
   text('rpm',cadence === undefined ? '--' : Math.round(cadence))
@@ -683,9 +756,9 @@ async function restoreRide() {
           lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
           lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
         throw Error('Saved ride checkpoint is invalid.')
-      const summit = !savedRide.imported && routes.some(route =>
-        route.summit && routeKeyForPoints(route.points) === savedRide.routeKey)
-      select({name:savedRide.routeName,points:savedRide.points,summit},savedRide.imported ? restoredTrack : undefined)
+      const bundled = !savedRide.imported && routes.find(route => routeKeyForPoints(route.points) === savedRide.routeKey)
+      select({name:savedRide.routeName,points:savedRide.points,summit:bundled?.summit,source:bundled?.source},
+        savedRide.imported ? restoredTrack : undefined)
       ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
       activity = savedRide
       if (activity.events.at(-1)?.type === 'start') {

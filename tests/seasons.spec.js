@@ -14,7 +14,9 @@ test('switches every season at a paused Guardsman overlook and restores the choi
     if (message.type()==='error') errors.push(message.text())
   })
   await page.addInitScript(({name,points,routeKey}) => {
-    if (localStorage.getItem('velo-utah:ride-recording:v1')) return
+    // Seed once; the app migrates and removes the legacy ride key on load.
+    if (localStorage.getItem('velo-utah:test-seeded')) return
+    localStorage.setItem('velo-utah:test-seeded','true')
     localStorage.setItem('velo-utah:quality','medium')
     localStorage.setItem('velo-utah:lighting','midday')
     localStorage.setItem('velo-utah:ride-recording:v1',JSON.stringify({
