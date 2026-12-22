@@ -67,9 +67,20 @@ ride companion requires the ride-recording integration; when connected, it
 replays the last completed effort on the same route. Companions run offline,
 pause with your ride, and do not affect your speed or trainer resistance.
 
+**Ride audio** starts when you select **Start ride** or **Resume**. In Settings
+you can change the master volume, shift the mix between bike and ambience, or
+mute it. These choices are saved in your browser. Wind builds with speed, the
+freehub ticks while coasting, and the chain follows cadence. The tire sound uses
+mapped surfaces with a chip-seal profile on upper Guardsman Pass Road. Nearby
+aspen and conifers rustle from their side of the road where crown data is
+available. Lighting and elevation shape the bird calls, and passing traffic
+briefly lowers the background mix near mapped highway corridors. All sound is
+synthesized in the browser with Web Audio and works offline.
+
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
-data in `roadside.json`, are available under
+The adapted road data in `guardsman.json` and `kamas.json`, the roadside
+data in `roadside.json`, and the simplified highway centerlines in
+`ride-audio-highways.json` are available under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
