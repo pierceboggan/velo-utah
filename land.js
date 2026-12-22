@@ -3,6 +3,7 @@ import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
 import {tileStream} from './lidar-stream.js'
+import {roadside} from './roadside.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -70,7 +71,12 @@ export function ringFade(material,uniforms,inside) {
     shader.uniforms.ringRadius = uniforms.ringRadius
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;')
-      .replace('#include <project_vertex>','#include <project_vertex>\nringWorld=(modelMatrix*vec4(transformed,1.)).xyz;')
+      .replace('#include <project_vertex>',`#include <project_vertex>
+        #ifdef USE_INSTANCING
+          ringWorld=(modelMatrix*instanceMatrix[3]).xyz;
+        #else
+          ringWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+        #endif`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;\nuniform vec2 ringCenter;\nuniform float ringRadius;')
       .replace('void main() {',`void main() {
@@ -123,6 +129,7 @@ export function land(invalidate,fallback) {
   const geometry = new T.BufferGeometry()
   const positions = new Float32Array(verts*verts*3)
   const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
+  const cutAttr = new Float32Array(verts*verts)
   const indices = []
   for (let j=0;j<verts-1;j++) for (let i=0;i<verts-1;i++) {
     const a = j*verts+i, b = a+1, c = a+verts, d = c+1
@@ -132,6 +139,7 @@ export function land(invalidate,fallback) {
   geometry.setAttribute('position',new T.BufferAttribute(positions,3))
   geometry.setAttribute('road',new T.BufferAttribute(roadAttr,1))
   geometry.setAttribute('canopy',new T.BufferAttribute(canopyAttr,1))
+  geometry.setAttribute('cut',new T.BufferAttribute(cutAttr,1))
   const material = terrainMaterial()
   ringFade(material,uniforms,true)
   const terrain = new T.Mesh(geometry,material)
@@ -144,7 +152,8 @@ export function land(invalidate,fallback) {
   ringFade(roadMaterial,uniforms,true)
   let road
   const woods = forest(), scatter = cover()
-  group.add(woods.group,scatter.group)
+  const roadsideDetails = roadside()
+  group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
   function routeIndex(cx,cz) {
@@ -178,6 +187,7 @@ export function land(invalidate,fallback) {
   function prepare(d,center) {
     const positions = new Float32Array(verts*verts*3)
     const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
+    const cutAttr = new Float32Array(verts*verts)
     const coverage = new Uint8Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
@@ -197,6 +207,7 @@ export function land(invalidate,fallback) {
       mask[k] = sample(mx,my,'mask') ?? 0
       const r = distance(x,z)
       roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
+      cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
       // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
       positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
     }
@@ -274,7 +285,7 @@ export function land(invalidate,fallback) {
         canopy:canopyAttr[k],road:roadAttr[k],
         seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
     }
-    return {track,version,center,positions,roadAttr,canopyAttr,coverage,normals:normals.array,
+    return {track,version,d,center,positions,roadAttr,canopyAttr,cutAttr,coverage,normals:normals.array,
       roadGeometry,trees:trees.slice(0,maxTrees),spots,covered}
   }
 
@@ -286,9 +297,10 @@ export function land(invalidate,fallback) {
     positions.set(next.positions)
     roadAttr.set(next.roadAttr)
     canopyAttr.set(next.canopyAttr)
+    cutAttr.set(next.cutAttr)
     if (!geometry.attributes.normal) geometry.setAttribute('normal',new T.BufferAttribute(next.normals,3))
     else geometry.attributes.normal.array.set(next.normals)
-    for (const name of ['position','normal','road','canopy']) geometry.attributes[name].needsUpdate = true
+    for (const name of ['position','normal','road','canopy','cut']) geometry.attributes[name].needsUpdate = true
     road?.geometry.dispose()
     road?.removeFromParent()
     road = new T.Mesh(next.roadGeometry,roadMaterial)
@@ -296,6 +308,7 @@ export function land(invalidate,fallback) {
     group.add(road)
     woods.set(next.trees)
     scatter.set(next.spots)
+    roadsideDetails.update(track,next.d,next.center,landRadius,ground)
     center = next.center
     coverage = next.coverage
     uniforms.ringCenter.value.set(center.x,center.z)
@@ -308,6 +321,7 @@ export function land(invalidate,fallback) {
   function update(course,x,z,d) {
     if (course!==track) {
       stream.clear()
+      roadsideDetails.clear()
       track = course
       center = undefined
       built = -1

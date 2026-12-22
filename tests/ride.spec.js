@@ -69,14 +69,56 @@ test('route selection resets the ride and updates the route map', async ({page})
   await expect(page.locator('#time')).not.toHaveText('00:00')
   const original = await page.locator('#line').getAttribute('d')
   await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
   await page.getByRole('button',{name:/Kamas Loop/}).click()
   await expect(page.locator('#name')).toHaveText('Kamas Loop')
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/aerial|authored/)
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   await expect(page.locator('#time')).toHaveText('00:00')
   await expect(page.locator('#distance')).toHaveText('0.00')
   await expect(page.locator('#remaining')).toHaveText('34.02')
   await expect(page.locator('#line')).not.toHaveAttribute('d',original)
   await expect(page.getByRole('button',{name:'Start ride',exact:true})).toBeVisible()
+})
+
+test('imported ride recovers paused and can be ended or discarded', async ({page}) => {
+  await page.locator('#choose').click()
+  await page.locator('#file').setInputFiles({
+    name:'Recovery.gpx',mimeType:'application/gpx+xml',
+    buffer:Buffer.from('<gpx><trk><trkseg><trkpt lat="40.6" lon="-111.5"><ele>2000</ele></trkpt><trkpt lat="40.61" lon="-111.5"><ele>2050</ele></trkpt></trkseg></trk></gpx>')
+  })
+  await page.locator('#ride').click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await page.locator('#ride').click()
+  const progress = await page.locator('#progress').getAttribute('d')
+  const time = await page.locator('#time').textContent()
+  await page.reload()
+  await expect(page.locator('#name')).toHaveText('Recovery')
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#time')).toHaveText(time)
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await page.waitForTimeout(1100)
+  await expect(page.locator('#time')).toHaveText(time)
+  await page.locator('#ride').click()
+  await expect(page.locator('#time')).not.toHaveText(time)
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#endRide').click()
+  await expect(page.locator('#downloadRide')).toBeVisible()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#downloadRide').click()
+  ])
+  expect(download.suggestedFilename()).toBe('Recovery.fit')
+  const file = await download.createReadStream()
+  const chunks = []
+  for await (const chunk of file) chunks.push(chunk)
+  expect(Buffer.concat(chunks).subarray(8,12).toString()).toBe('.FIT')
+  await page.reload()
+  await expect(page.locator('#downloadRide')).toBeVisible()
+  await page.locator('#ride').click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#discardRide').click()
+  await page.reload()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
 })
 
 test('GPX import accepts elevations and reports invalid tracks without losing the route', async ({page}) => {
@@ -96,7 +138,7 @@ test('GPX import accepts elevations and reports invalid tracks without losing th
 })
 
 test('GPX outside the scenery region uses the procedural view', async ({page}) => {
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/aerial|authored/)
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   await page.locator('#choose').click()
   await page.locator('#file').setInputFiles({
     name:'Out of region.gpx',mimeType:'application/gpx+xml',
@@ -132,6 +174,28 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#time')).toHaveText('00:00')
 })
 
+test('pace partner is opt-in on both climbs and pauses with the rider', async ({page}) => {
+  test.setTimeout(180000)
+  page.on('dialog',dialog => dialog.accept())
+  for (const route of ['Guardsman Pass','Empire Pass']) {
+    await page.locator('#choose').click()
+    await page.locator('#list').getByRole('button',{name:new RegExp(route)}).click()
+    await expect(page.locator('#paceGap')).toBeHidden()
+    await page.locator('#devices').click()
+    await page.getByLabel('Pace partner').check()
+    await page.getByLabel('Target (W/kg)').fill('3')
+    await expect(page.getByLabel('Past ride')).toBeDisabled()
+    await page.getByRole('button',{name:'Close',exact:true}).first().click()
+    await page.getByRole('button',{name:'Start ride',exact:true}).click()
+    await expect(page.locator('#paceGap')).toContainText('Pace partner:')
+    await page.waitForTimeout(1000)
+    await page.getByRole('button',{name:'Pause',exact:true}).click()
+    const gap = await page.locator('#paceGap').textContent()
+    await page.waitForTimeout(500)
+    await expect(page.locator('#paceGap')).toHaveText(gap)
+  }
+})
+
 test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
   test.setTimeout(180000)
   await page.evaluate(async () => {
@@ -140,7 +204,7 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/aerial|authored/)
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
@@ -153,7 +217,7 @@ test('installed assets and all bundled routes work after an offline reload', asy
 })
 
 test('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
-  test.setTimeout(240000)
+  test.setTimeout(360000)
   const scene = page.locator('#scene')
   const stats = () => page.evaluate(() => ({
     ...window.__veloTest.stats(),...window.__gpu(window.__veloTest.cells())

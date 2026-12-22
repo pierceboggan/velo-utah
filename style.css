@@ -37,17 +37,22 @@ small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font
 #source { margin-top:6px; font-size:10px; color:#ffd2ac; letter-spacing:.75px }
 #map { width:100%; margin:12px 0; background:radial-gradient(#ffffff26 .85px,transparent 1px) 0 0/13px 13px }
 .grade strong { color:#ff925e }
+.companion-gap { margin-top:8px; color:#8ee7ff }
+#pastGap { color:#e4b7ff }
 #alt { margin-left:auto }
 footer { bottom:24px; left:50%; transform:translateX(-50%); width:min(780px,94vw); overflow:hidden }
 .metrics { padding:16px 24px 8px }
 .metrics small { margin-bottom:4px }
+.ride-actions { display:flex; justify-content:flex-end; gap:8px; padding:0 24px 8px; flex-wrap:wrap }
+.ride-actions button { padding:7px 10px; font-size:12px }
 .primary { background:var(--accent); color:#101c28; font-size:16px; min-width:140px; padding:16px }
 #profile { display:block; height:46px; width:100% }
-dialog { border-radius:20px; padding:26px; width:min(410px,95vw) }
+dialog { border-radius:20px; padding:26px; width:min(410px,95vw); max-height:90vh; overflow:auto }
 dialog::backdrop { background:#0e1c2c73; backdrop-filter:blur(4px) }
 dialog form { float:right }
 form button { padding:2px 10px; font-size:24px; background:transparent }
 h2 { margin:0 0 24px }
+h3 { margin:20px 0 10px }
 p { color:var(--muted); font-size:14px; line-height:1.5; margin:8px 0 20px }
 a { color:white }
 input[type=number] { width:88px; padding:10px; border:0; border-radius:8px; background:#28465b }
