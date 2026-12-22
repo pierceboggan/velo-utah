@@ -43,7 +43,7 @@ float zJit = gV(xz*.11+vec2(3,7));
 float zGreen = max(smoothstep(.5,.66,gV(xz/70.)*.65+gV(xz/23.+vec2(31,17))*.35),smoothstep(.1,.45,zCan)*.7);
 float zNeed = smoothstep(.35,.7,zCan+(zJit-.5)*.35);
 float zRock = smoothstep(.16,.26,zSteep+(zJit-.5)*.12);
-float zSh = smoothstep(.48,.66,zRoad+(gV(xz*.6)-.5)*.2);
+float zSh = smoothstep(.14,.74,zRoad+(gV(xz*.6)-.5)*.14);
 float zDirt = max(max(smoothstep(.68,.8,gV(xz/14.+vec2(5,9))*.7+gV(xz/4.3)*.3),smoothstep(.12,.3,zRoad+(zJit-.5)*.15)*.9),smoothstep(.1,.18,zSteep)*.5);`
 
 let RS = 0
@@ -57,7 +57,7 @@ function zones(x,z,steep,can,road) {
   Z.green = Math.max(g0 < .23 ? 0 : smooth(.5,.66,g0*.65+vn(x/23+31,z/23+17)*.35),smooth(.1,.45,can)*.7)
   Z.need = smooth(.35,.7,can+(jit-.5)*.35)
   Z.rock = smooth(.16,.26,steep+(jit-.5)*.12)
-  Z.sh = road > .37 ? smooth(.48,.66,road+(vn(x*.6,z*.6)-.5)*.2) : 0
+  Z.sh = road > .08 ? smooth(.14,.74,road+(vn(x*.6,z*.6)-.5)*.14) : 0
   const d0 = vn(x/14+5,z/14+9)
   Z.dirt = Math.max(d0 < .54 ? 0 : smooth(.68,.8,d0*.7+vn(x/4.3,z/4.3)*.3),smooth(.12,.3,road+(jit-.5)*.15)*.9,smooth(.1,.18,steep)*.5)
   return Z

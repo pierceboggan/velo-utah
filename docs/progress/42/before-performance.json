@@ -1,0 +1,44 @@
+{
+  "desktop": {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "deviceScaleFactor": 0.5,
+    "frameStats": {
+      "frames": 430,
+      "p50Ms": 16.7,
+      "p95Ms": 16.7,
+      "meanMs": 18.02,
+      "maxMs": 600
+    },
+    "scene": {
+      "scenery": "authored",
+      "quality": "low",
+      "season": "summer"
+    },
+    "denied": [],
+    "errors": []
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "deviceScaleFactor": 0.5,
+    "frameStats": {
+      "frames": 597,
+      "p50Ms": 16.7,
+      "p95Ms": 16.8,
+      "meanMs": 16.67,
+      "maxMs": 16.8
+    },
+    "scene": {
+      "scenery": "authored",
+      "quality": "low",
+      "season": "summer"
+    },
+    "denied": [],
+    "errors": []
+  }
+}

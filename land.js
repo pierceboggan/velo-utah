@@ -5,6 +5,7 @@ import {cover, terrainMaterial} from './groundcover.js'
 import {tileStream} from './lidar-stream.js'
 import {roadside} from './roadside.js'
 import {halfRoad,roadHalfWidth,roadWear} from './road-profile.js'
+import {seededRandom} from './road-surface.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -23,10 +24,11 @@ async function fetchTile(url,signal) {
   return decodeTile(new Uint8Array(await new Response(stream).arrayBuffer()))
 }
 
-function asphalt(ctx,base,spread) {
-  const image = ctx.createImageData(256,512)
+function asphalt(ctx,base,spread,random) {
+  const {width,height} = ctx.canvas
+  const image = ctx.createImageData(width,height)
   for (let i=0;i<image.data.length;i+=4) {
-    const n = Math.random(), speck = Math.random()<.03 ? 40 : 0
+    const n = random(), speck = random()<.03 ? 40 : 0
     const v = base+spread*n+speck
     image.data.set([v,v,v*1.02,255],i)
   }
@@ -45,23 +47,47 @@ function canvasMap(canvas) {
 function roadTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 512
+  canvas.height = 1024
   const ctx = canvas.getContext('2d')
-  asphalt(ctx,62,26)
-  // Across: u 0..1 spans the full pavement; along: v repeats every 12 m.
+  const random = seededRandom(0x42a5)
+  asphalt(ctx,62,26,random)
+  // Across: u 0..1 spans the pavement; along: v repeats every 24 m.
   ctx.globalAlpha = .9
   ctx.fillStyle = '#e8e2cf'
-  ctx.fillRect(9,0,5,512)
-  ctx.fillRect(242,0,5,512)
+  ctx.fillRect(9,0,5,1024)
+  ctx.fillRect(242,0,5,1024)
   ctx.fillStyle = '#d9a72a'
-  ctx.fillRect(123,0,4,512)
-  ctx.fillRect(130,0,4,512)
+  ctx.fillRect(123,0,4,1024)
+  ctx.fillRect(130,0,4,1024)
   ctx.globalAlpha = .225
   ctx.fillStyle = '#17181a'
-  for (let i=0;i<40;i++) {
+  for (let i=0;i<80;i++) {
     ctx.beginPath()
-    ctx.ellipse(40+Math.random()*176,Math.random()*512,4+Math.random()*30,1+Math.random()*3,Math.random()*.4-.2,0,7)
+    ctx.ellipse(40+random()*176,random()*1024,4+random()*30,1+random()*3,random()*.4-.2,0,7)
     ctx.fill()
+  }
+  ctx.globalAlpha = .07
+  ctx.strokeStyle = '#17181a'
+  ctx.lineWidth = 2
+  for (const center of [48,80,176,208]) {
+    ctx.beginPath()
+    ctx.moveTo(center,0)
+    for (let y=32;y<=1024;y+=32) ctx.lineTo(center+(random()-.5)*3,y)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = .2
+  ctx.lineCap = 'round'
+  for (let i=0;i<10;i++) {
+    let x = 18+random()*220, y = random()*1024
+    ctx.lineWidth = .5+random()*.7
+    ctx.beginPath()
+    ctx.moveTo(x,y)
+    for (let j=0;j<7;j++) {
+      x += random()*8-4
+      y += 12+random()*14
+      ctx.lineTo(x,y)
+    }
+    ctx.stroke()
   }
   return canvasMap(canvas)
 }
@@ -70,28 +96,29 @@ function roadTexture() {
 function wornRoadTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 256
-  canvas.height = 512
+  canvas.height = 1024
   const ctx = canvas.getContext('2d')
-  asphalt(ctx,80,26)
+  const random = seededRandom(0x42b6)
+  asphalt(ctx,80,26,random)
   ctx.globalAlpha = .08
-  for (let i=0;i<26;i++) {
-    ctx.fillStyle = Math.random()<.5 ? '#3a3b3d' : '#c4beb2'
+  for (let i=0;i<52;i++) {
+    ctx.fillStyle = random()<.5 ? '#3a3b3d' : '#c4beb2'
     ctx.beginPath()
-    ctx.ellipse(Math.random()*256,Math.random()*512,10+Math.random()*50,6+Math.random()*30,Math.random(),0,7)
+    ctx.ellipse(random()*256,random()*1024,10+random()*50,6+random()*30,random(),0,7)
     ctx.fill()
   }
   ctx.globalAlpha = .7
   ctx.strokeStyle = '#2b2c2e'
   ctx.lineCap = 'round'
-  for (let i=0;i<12;i++) {
-    let x = 20+Math.random()*216, y = Math.random()*512
-    ctx.lineWidth = 1+Math.random()*1.5
+  for (let i=0;i<24;i++) {
+    let x = 20+random()*216, y = random()*1024
+    ctx.lineWidth = 1+random()*1.5
     ctx.beginPath()
     ctx.moveTo(x,y)
-    const across = Math.random()<.4
+    const across = random()<.4
     for (let j=0;j<8;j++) {
-      x += across ? 8+Math.random()*10 : Math.random()*10-5
-      y += across ? Math.random()*8-4 : 8+Math.random()*14
+      x += across ? 8+random()*10 : random()*10-5
+      y += across ? random()*8-4 : 8+random()*14
       ctx.lineTo(x,y)
     }
     ctx.stroke()
@@ -299,7 +326,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
         const x = p.x+side.x*u*half, z = p.z+side.z*u*half
         const [mx,my] = toMercator(x,z)
         ribbon.push(x,(groundAt(mx,my,source) ?? fallback(x,z) ?? p.y)+.05,z)
-        uv.push((u+1)/2,along/12)
+        uv.push((u+1)/2,along/24)
         wear.push(worn)
       }
       if (rows) for (let i=0;i<across.length-1;i++) {
