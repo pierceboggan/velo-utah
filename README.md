@@ -47,6 +47,19 @@ from City Hall through Empire Pass (7.47 km) to the pavement at Guardsman Pass
 runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyon.
 All routes include road coordinates and elevations for offline riding.
 
+The route chooser and map show total distance, cumulative uphill elevation gain,
+and the steepest average uphill grade over a full 100 m window. These values use
+the same smoothed, roughly 4 m samples as the ride. A flat or entirely downhill
+route shows 0% steepest uphill grade. Elevation gain sums positive rises and
+includes climbs after descents.
+
+During Empire and Guardsman rides, **To summit** and **Gain to summit** count down
+to the bundled paved pass endpoint. Gain remaining sums the uphill sections still
+ahead, rather than subtracting current altitude from summit altitude. Kamas Loop
+and imported GPX tracks show **Route distance left** and **Route gain left** to
+the route finish; GPX imports do not infer a summit. The preview stays visible
+before starting, and all calculations work offline.
+
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
 data in `roadside.json`, are available under
@@ -174,6 +187,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | --- | --- |
 | `app.js` | Ride lifecycle, controls, telemetry, and sensor freshness |
 | `ride.js` | Bundled routes, GPX parsing, route sampling, and power-based physics |
+| `climb.js` | Sampled route previews and remaining distance and elevation gain |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |

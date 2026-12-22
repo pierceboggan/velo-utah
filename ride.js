@@ -3,8 +3,8 @@ import kamas from './kamas.json' with {type:'json'}
 
 const empire = guardsman.slice(0,287)
 export const routes = [
-  {name:'Guardsman Pass', points:guardsman},
-  {name:'Empire Pass', points:empire},
+  {name:'Guardsman Pass', points:guardsman, summit:true},
+  {name:'Empire Pass', points:empire, summit:true},
   {name:'Kamas Loop', points:kamas}
 ]
 

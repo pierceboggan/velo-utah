@@ -1,4 +1,5 @@
 import {routes,course,readGPX,advance} from './ride.js'
+import {routePreview,routeRemaining} from './climb.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
@@ -10,6 +11,15 @@ function text(id,value) {
 }
 const feet = m => Math.round(m/.3048).toLocaleString('en-US')
 const miles = m => (m/1609.344).toFixed(2)
+function previewText(track) {
+  const preview = routePreview(track)
+  return `Route total: ${miles(preview.length)} mi, ${feet(preview.gain)} ft gain. Steepest ${preview.window} m: ${preview.steepestGrade.toFixed(1)}%.`
+}
+function remainingText(distance) {
+  const remaining = routeRemaining(track,distance)
+  text('remaining',miles(remaining.distance))
+  text('gainRemaining',feet(remaining.gain))
+}
 function createWorld() {
   try {
     return world($('scene'))
@@ -70,16 +80,22 @@ function select(route, imported) {
   track = imported ?? course(route.points)
   text('name',route.name)
   text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
+  text('routePreview',previewText(track))
+  text('remainingLabel',route.summit && !imported ? 'To summit' : 'Route distance left')
+  text('gainRemainingLabel',route.summit && !imported ? 'Gain to summit' : 'Route gain left')
+  remainingText(0)
   chart()
   $('routes').close()
 }
 
 for (const route of routes) {
   const button = document.createElement('button')
-  button.textContent = route.name
-  const length = document.createElement('span')
-  length.textContent = `${miles(course(route.points).length)} mi`
-  button.append(length)
+  const name = document.createElement('span')
+  name.textContent = route.name
+  const preview = document.createElement('span')
+  preview.className = 'route-preview'
+  preview.textContent = previewText(course(route.points))
+  button.append(name,preview)
   button.onclick = () => select(route)
   $('list').append(button)
 }
@@ -280,7 +296,7 @@ function frame(now) {
   text('speed',(ride.speed*2.23694).toFixed(1))
   text('time',formatTime(ride.time))
   text('distance',miles(d))
-  text('remaining',miles(track.length-d))
+  remainingText(d)
   text('gain',feet(point.gain))
   text('alt',feet(point.y)+' ft')
   text('grade',grade.toFixed(1)+'%')
