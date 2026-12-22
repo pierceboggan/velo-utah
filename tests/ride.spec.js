@@ -659,8 +659,10 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await expect(page.locator('#notice')).toBeHidden()
 })
 
-test('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
-  test.setTimeout(900000)
+// Keep the offline cache's asset downloads off this renderer resource test.
+const sceneryTest = test.extend({serviceWorkers:'block'})
+sceneryTest('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
+  sceneryTest.setTimeout(900000)
   const scene = page.locator('#scene')
   const stats = () => page.evaluate(() => ({
     ...window.__veloTest.stats(),...window.__gpu(window.__veloTest.cells())
@@ -691,7 +693,7 @@ test('authored scenery survives lighting cycles and repeated lidar rides',async 
   const warmed = await stats()
   await ride()
   const after = await stats()
-  await test.info().attach('gpu-resource-samples',{
+  await sceneryTest.info().attach('gpu-resource-samples',{
     body:Buffer.from(JSON.stringify({warmed,after})),contentType:'application/json'
   })
   console.log('GPU resource samples:',JSON.stringify({warmed,after}))
