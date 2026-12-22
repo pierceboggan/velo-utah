@@ -133,7 +133,7 @@ export function land(invalidate,fallback,initialQuality,onError,season) {
   if (!hasLand) return
   const group = new T.Group()
   const uniforms = {ringCenter:{value:new T.Vector2()},ringRadius:{value:0}}
-  let track, center, version = 0, built = -1, activeRadius = 0, quality = initialQuality, appliedQuality, job, nextJob = 0, failed = false
+  let track, center, coverage, coverageVerts, version = 0, built = -1, activeRadius = 0, quality = initialQuality, appliedQuality, job, nextJob = 0, failed = false
   const worker = new Worker(new URL('./terrain-worker.js',import.meta.url),{type:'module'})
   worker.onmessage = ({data}) => {
     if (!job || data.id!==job.id) return
@@ -253,6 +253,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
     const verts = Math.round(size/step)+1
     let positions = new Float32Array(verts*verts*3)
     const roadAttr = new Float32Array(verts*verts), cutAttr = new Float32Array(verts*verts)
+    const coverage = new Uint8Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
     const sx = (mx1-mx0)/(verts-1), sy = (my1-my0)/(verts-1)
@@ -265,7 +266,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
         const mx = mx0+i*sx, my = my0+j*sy
         let h = groundAt(mx,my,source)
         if (h===undefined) h = fallback(x,z) ?? center.y
-        else covered++
+        else { covered++; coverage[k] = 1 }
         positions[3*k] = x
         positions[3*k+1] = h
         positions[3*k+2] = z
@@ -345,7 +346,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
       yield
     }
     yield* scatter.build(spots)
-    return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,normals,indices:details.indices,
+    return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,coverage,verts,normals,indices:details.indices,
       ribbon,uv,wear,idx,trees:trees.slice(0,maxTrees),soundTrees:trees.filter(tree => tree.far<105),covered,settings}
   }
 
@@ -376,6 +377,8 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
     woods.set(next.trees)
     soundTrees = next.soundTrees
     center = next.center
+    coverage = next.coverage
+    coverageVerts = next.verts
     appliedQuality = next.settings.name
     activeRadius = next.settings.terrainSize/2-10
     roadsideDetails.update(track,next.d,center,activeRadius,ground)
@@ -441,6 +444,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
     get soundTrees() { return soundTrees },
     get busy() { return !!job },
     get appliedQuality() { return appliedQuality },
+    get radius() { return activeRadius },
     setQuality(value) {
       quality = value
       version++
@@ -448,6 +452,10 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
       job = undefined
       invalidate()
     },
-    covers:(x,z) => built>=0 && center!==undefined && Math.hypot(center.x-x,center.z-z)<activeRadius-40 &&
-      groundAt(...toMercator(x,z))!==undefined}
+    covers:(x,z) => {
+      if (built<0 || !center || Math.hypot(center.x-x,center.z-z)>=activeRadius-40) return false
+      const size = (coverageVerts-1)*step
+      const i = Math.round((x-center.x+size/2)/step), j = Math.round((z-center.z+size/2)/step)
+      return coverage[j*coverageVerts+i]===1 && groundAt(...toMercator(x,z))!==undefined
+    }}
 }

@@ -5,6 +5,34 @@ const test = base.extend({
   page:async ({page},use) => {
     const errors = []
     page.on('pageerror',error => errors.push(error.message))
+    await page.addInitScript(() => {
+      const buffers = new Map(), bound = new Map(), arrays = new WeakMap(), cells = new Set()
+      const gl = WebGL2RenderingContext.prototype
+      const create = gl.createBuffer, remove = gl.deleteBuffer, bind = gl.bindBuffer, data = gl.bufferData
+      gl.createBuffer = function() {
+        const buffer = create.call(this)
+        if (buffer) buffers.set(buffer,0)
+        return buffer
+      }
+      gl.deleteBuffer = function(buffer) { buffers.delete(buffer); return remove.call(this,buffer) }
+      gl.bindBuffer = function(target,buffer) { bound.set(target,buffer); return bind.call(this,target,buffer) }
+      gl.bufferData = function(target,source,...args) {
+        const buffer = bound.get(target)
+        if (buffer) {
+          buffers.set(buffer,typeof source==='number' ? source : source?.byteLength ?? 0)
+          if (ArrayBuffer.isView(source)) arrays.set(source,buffer)
+        }
+        return data.call(this,target,source,...args)
+      }
+      window.__gpu = live => {
+        const current = new Set(live.map(array => arrays.get(array)).filter(Boolean))
+        for (const buffer of current) cells.add(buffer)
+        return {buffers:buffers.size,bytes:[...buffers.values()].reduce((a,b) => a+b,0),
+          cellReplacements:cells.size-current.size,
+          orphanCells:[...cells].filter(buffer => buffers.has(buffer) && !current.has(buffer)).length}
+      }
+      document.addEventListener('webglcontextlost',() => { throw Error('WebGL context lost') },true)
+    })
     await use(page)
     expect(errors).toEqual([])
   }
@@ -22,7 +50,7 @@ test.beforeEach(async ({page},info) => {
       }
     }
   })
-  await page.goto('/')
+  await page.goto('/?test=1')
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#notice')).toBeHidden()
 })
@@ -585,4 +613,56 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await page.getByRole('button',{name:'Start ride',exact:true}).click()
   await expect(page.locator('#time')).not.toHaveText('00:00')
   await expect(page.locator('#notice')).toBeHidden()
+})
+
+test('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
+  test.setTimeout(900000)
+  const scene = page.locator('#scene')
+  const stats = () => page.evaluate(() => ({
+    ...window.__veloTest.stats(),...window.__gpu(window.__veloTest.cells())
+  }))
+  const seek = async distance => {
+    const before = await stats()
+    await page.evaluate(d => window.__veloTest.seek(d),distance)
+    await expect.poll(async () => (await stats()).frame).toBeGreaterThan(before.frame)
+    await expect(scene).toHaveAttribute('data-scenery','authored',{timeout:120000})
+    await page.waitForTimeout(500)
+  }
+  const lighting = async name => {
+    const before = await stats()
+    await page.locator('#devices').click()
+    await page.locator('#lighting').selectOption(name)
+    await page.getByRole('button',{name:'Close',exact:true}).first().click()
+    await expect.poll(async () => (await stats()).frame).toBeGreaterThan(before.frame)
+    expect((await stats()).lighting).toBe(name)
+    await expect(scene).toHaveAttribute('data-scenery','authored')
+  }
+  await seek(1000)
+  const ride = async () => {
+    for (const distance of [1400,2400,4000,1000]) await seek(distance)
+    for (const name of ['dawn','midday','dusk','golden']) await lighting(name)
+  }
+  await ride()
+  await ride()
+  const warmed = await stats()
+  await ride()
+  const after = await stats()
+  await test.info().attach('gpu-resource-samples',{
+    body:Buffer.from(JSON.stringify({warmed,after})),contentType:'application/json'
+  })
+  console.log('GPU resource samples:',JSON.stringify({warmed,after}))
+  expect(after.contextLost).toBe(false)
+  expect(after.textures).toBe(warmed.textures)
+  expect(after.geometries).toBe(warmed.geometries)
+  expect(after.programs).toBe(warmed.programs)
+  expect(after.buffers).toBe(warmed.buffers)
+  expect(after.bytes).toBe(warmed.bytes)
+  expect(after.orphanCells).toBe(0)
+  expect(after.cellReplacements).toBeGreaterThan(0)
+  await lighting('dusk')
+  await page.reload()
+  await seek(1000)
+  expect((await stats()).lighting).toBe('dusk')
+  await lighting('midday')
+  expect((await stats()).contextLost).toBe(false)
 })

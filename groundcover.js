@@ -1057,7 +1057,11 @@ export function cover(season) {
     k.cap = cap
     for (const l of k.lods) {
       if (l.mesh) { group.remove(l.mesh); l.mesh.dispose() }
-      if (l.cell) l.geometry.setAttribute('aCell',new T.InstancedBufferAttribute(new Float32Array(cap*2),2).setUsage(T.DynamicDrawUsage))
+      if (l.cell) {
+        // Release the uploaded atlas-cell buffer before replacing its attribute.
+        l.geometry.dispose()
+        l.geometry.setAttribute('aCell',new T.InstancedBufferAttribute(new Float32Array(cap*2),2).setUsage(T.DynamicDrawUsage))
+      }
       const mesh = l.mesh = new T.InstancedMesh(l.geometry,l.material,cap)
       mesh.name = l.name
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)

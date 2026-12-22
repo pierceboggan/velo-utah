@@ -67,3 +67,30 @@ test('prefetched tiles remain cached when the rider reaches them',async () => {
     assert.equal(requests.filter(key => key==='6_0').length,count+1)
   } finally { stream.clear() }
 })
+
+test('failed tiles report errors and stop after bounded retries',async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date']})
+  const warnings = t.mock.method(console,'warn',() => {})
+  let attempts = 0
+  const stream = tileStream(new Map([['0_0','tile']]),async () => {
+    attempts++
+    throw Error('unavailable')
+  },() => assert.fail('failed tiles must not report readiness'))
+  try {
+    stream.update(course,0)
+    await tick()
+    t.mock.timers.tick(1000)
+    await tick()
+    t.mock.timers.tick(2000)
+    await tick()
+    t.mock.timers.tick(10000)
+    await tick()
+    assert.equal(attempts,3)
+    assert.equal(warnings.mock.callCount(),3)
+    assert.equal(stream.tiles.get('0_0').data,undefined)
+    stream.clear()
+    t.mock.timers.tick(10000)
+    await tick()
+    assert.equal(attempts,3)
+  } finally { stream.clear() }
+})

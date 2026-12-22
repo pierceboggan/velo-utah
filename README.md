@@ -108,11 +108,11 @@ Lighting still controls the time of day. Turn on **Seasonal weather** for
 summer thunderheads at midday and light snow at snowy elevations. Low quality
 keeps the clouds and skips snow particles.
 
-Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
-about half of the Kamas Loop, and about 75% of the Park City Town Loop. The Park City
-loop uses aerial scenery from North Old Ranch Road through Trailside and most of
-Silver Summit where the capture has no lidar. The terrain is lidar bare earth at
-about 0.75 m, and each lidar tree sits at a measured crown. The
+USGS 3DEP lidar covers the full centerlines of Guardsman Pass, Empire Pass, and
+Kamas Loop, and about 75% of the Park City Town Loop. The Park City loop uses
+aerial scenery from North Old Ranch Road through Trailside and most of Silver
+Summit where the capture has no lidar. The terrain is lidar bare earth at about
+0.75 m, and each tree sits at a real lidar crown, with its measured height and crown width. The
 2023 Forest Service collection supplies classified vegetation. It informs the conifer,
 aspen, and scrub render groups through vertical and radial crown profiles and return
 penetration. Sparse crowns lean more on elevation, crown shape, and south-facing slope.
@@ -123,12 +123,26 @@ as a diagnostic. Near conifers have branch
 whorls and crossed sprays; the distant trees use the same simplified mesh as before.
 [See the close-up comparison from below.](docs/conifer-comparison.jpg)
 
-Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS. This
-downloads a large set of LAZ files and decodes the 2023 nodes twice. Set `LIDAR_CACHE`
+Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS and
+[The National Map](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/UT_StatewideNCentral_2020_A20/UT_StatewideNCentral_2_2020/).
+The Kamas gap uses classified LAS 1.4 returns from the 2020 Northern & Central Utah
+QL1 Block 2 work unit (`UT_StatewideNCentral_2_2020`). Its horizontal CRS is
+NAD83(2011) / UTM zone 12N (EPSG:6341), and its elevations are NAVD88 meters
+(EPSG:5703, GEOID12B). Class 2 supplies bare earth; the capture uses raised
+unclassified returns for canopy and excludes water, buildings, and noise.
+Block 2 fills the Kamas Loop's remaining 1,830 corridor tiles and adds 11.35 MiB
+to the bundled lidar.
+
+The full rebuild downloads a large set of LAZ files and decodes the 2023 nodes
+twice. Set `LIDAR_CACHE`
 to a local scratch directory to reuse the LAZ downloads across passes and runs.
 Set `LIDAR_OUTPUT` to a new directory to stage a capture without touching the bundled
 tiles. By default the script stages every tile first and keeps the existing data if
 the new set is missing any previously bundled tile. Tile format is unchanged.
+For a gap-only capture, run `node scripts/capture-lidar.js --kamas-only` with
+`LIDAR_OUTPUT` set. It stages only Kamas corridor tiles missing from the bundle.
+To use a local copy of the 2020 files, set `KAMAS_LIDAR_CACHE` to a directory
+containing `UT_StatewideNCentral_2_2020.vpc` and the selected `.laz` files.
 
 For a stand-level check, run `node scripts/compare-lidar-stands.js <tile-directory> evaluation`.
 The fixed, separate `calibration` and `evaluation` sites use the
@@ -155,6 +169,11 @@ It queries the OpenStreetMap map API for mapped guardrails, traffic signs, road
 tags, bridges, culverts, chairlifts and power lines near the built-in routes. The app
 uses the bundled `roadside.json` offline and renders roadside details where lidar is
 available.
+
+Lidar requests prioritize the rider's current window and prefetch up to 800 m
+along the route, with four requests at a time and at most 256 retained tiles.
+Route changes and distance jumps discard stale requests. A covered position
+uses authored scenery once its terrain window has committed.
 
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
@@ -308,9 +327,11 @@ servers when finished.
 
 GitHub Actions runs unit tests and production builds on Node 22 and 24, plus
 Chromium smoke tests for ride controls, route changes, GPX validation, rider
-weight validation, trainer readiness and recovery, and offline reloads. Browser
-failures retain screenshots, videos, and traces in the workflow artifacts for
-seven days. Open the local
+weight validation, trainer readiness and recovery, offline reloads, and authored scenery with lighting switches.
+The authored-scene regression repeats a lidar ride and compares renderer
+resource counts and live WebGL buffers after warming the scene.
+Browser failures retain screenshots,
+videos, and traces in the workflow artifacts for seven days. Open the local
 report with `npx playwright show-report`. Dependabot checks npm packages and
 pinned Actions weekly.
 
@@ -322,6 +343,13 @@ Trainer regression tests simulate BLE notifications and FTMS confirmations.
 Cloud tests cannot verify physical load: on a trainer, check zero-watt readiness,
 stop notifications and reconnect mid-ride, confirm progress stays paused until
 Resume, and confirm the load eases on pause with commands limited to -5%/+10%.
+
+Opening `/?test=1` enables `window.__veloTest.seek(meters)` and
+`window.__veloTest.stats()` for repeatable scenery diagnostics. Normal URLs
+leave this harness disabled. Test mode uses a 256 px shadow map to keep software
+WebGL runs practical while exercising the same terrain and vegetation buffers.
+Software Chromium checks resource growth;
+reproducing a hardware-specific Edge crash still requires that browser and GPU.
 
 ## Code map
 
