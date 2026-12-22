@@ -25,8 +25,8 @@ test('precache the shell and retain only current tiles for offline reuse', async
     return (await shell.keys()).map(request => new URL(request.url).pathname)
   },{lidar,scenery,obsolete})
   expect(shellPaths).toEqual(expect.arrayContaining([
-    '/','/mark.svg','/manifest.webmanifest','/draco/draco_wasm_wrapper.js','/draco/draco_decoder.wasm',
-    ...assets.filter(name => /\.(js|css)$/.test(name)).map(name => '/assets/'+name)
+    '/','/mark.svg','/manifest.webmanifest',
+    ...assets.filter(name => /\.(js|css|wasm)$/.test(name)).map(name => '/assets/'+name)
   ]))
   expect(shellPaths.filter(path => /\.(lid|bin)$/.test(path))).toEqual([])
 
