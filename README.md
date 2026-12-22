@@ -2,12 +2,12 @@
 
 [![CI](https://github.com/pierceboggan/velo-utah/actions/workflows/ci.yml/badge.svg)](https://github.com/pierceboggan/velo-utah/actions/workflows/ci.yml)
 
-**A realistic indoor ride through Park City's roads, trails, and mountain passes.**
+**Ride Park City's biggest climbs and prettiest views without leaving your garage.**
 
 Choose a route, set your power, and ride. Velo Utah works with a Bluetooth smart
 trainer or the on-screen power slider, and its scenery is saved for offline rides.
 
-![Velo Utah demo](docs/demo.gif)
+![Velo Utah ride preview](docs/demo.png)
 
 **[Watch the full demo](docs/demo.webm)**
 The video shows route selection, simulated power, the close chase camera, and
