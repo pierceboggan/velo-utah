@@ -78,6 +78,73 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await expect(page.locator('body')).not.toHaveClass('cinema')
 })
 
+test('screen wake lock follows ride activity and recovers after system release', async ({page}) => {
+  await page.evaluate(() => {
+    const locks = []
+    let hidden = false
+    Object.defineProperty(document,'hidden',{get:() => hidden})
+    Object.defineProperty(navigator,'wakeLock',{value:{
+      async request(type) {
+        const lock = Object.assign(new EventTarget(),{type,released:false,async release() {
+          this.released = true
+          this.dispatchEvent(new Event('release'))
+        }})
+        locks.push(lock)
+        return lock
+      }
+    }})
+    window.testWakeLock = {
+      status:() => locks.map(({type,released}) => ({type,released})),
+      release:() => locks.at(-1)?.release(),
+      setHidden(value) {
+        hidden = value
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+    }
+  })
+  const status = () => page.evaluate(() => window.testWakeLock.status())
+  const held = {type:'screen',released:false}, released = {type:'screen',released:true}
+  const ride = page.locator('#ride')
+  await ride.click()
+  await expect.poll(status).toEqual([held])
+
+  await page.evaluate(() => window.testWakeLock.release())
+  await page.evaluate(() => window.testWakeLock.setHidden(false))
+  await expect.poll(status).toEqual([released,held])
+
+  await page.evaluate(() => window.testWakeLock.setHidden(true))
+  await expect(ride).toHaveText('Resume')
+  await page.evaluate(() => window.testWakeLock.setHidden(false))
+  expect(await status()).toEqual([released,released])
+  await ride.click()
+  await expect.poll(status).toEqual([released,released,held])
+
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#endRide').click()
+  await expect(ride).toHaveText('Ride again')
+  await expect.poll(status).toEqual([released,released,released])
+})
+
+test('screen wake lock granted after pause is released', async ({page}) => {
+  await page.evaluate(() => {
+    let grant
+    const lock = Object.assign(new EventTarget(),{released:false,async release() {
+      this.released = true
+    }})
+    Object.defineProperty(navigator,'wakeLock',{value:{
+      request:() => new Promise(resolve => { grant = () => resolve(lock) })
+    }})
+    window.testWakeLock = {grant:() => grant(),released:() => lock.released}
+  })
+  const ride = page.locator('#ride')
+  await ride.click()
+  await expect(ride).toHaveText('Pause')
+  await ride.click()
+  await expect(ride).toHaveText('Resume')
+  await page.evaluate(() => window.testWakeLock.grant())
+  await expect.poll(() => page.evaluate(() => window.testWakeLock.released())).toBe(true)
+})
+
 test('WebGL context loss checkpoints the ride and redraws before manual resume', async ({page}) => {
   const stats = () => page.evaluate(() => window.__veloTest.stats())
   await expect.poll(async () => (await stats()).textures).toBeGreaterThan(0)

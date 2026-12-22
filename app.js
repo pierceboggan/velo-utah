@@ -468,9 +468,45 @@ $('manual').onclick = () => {
   if (!storageError) message('Manual power selected. Resume when ready.')
 }
 
+let screenLock, requestingScreenLock = false
+
+async function releaseScreenLock(lock) {
+  try {
+    await lock.release()
+  } catch (error) {
+    console.warn('Could not release screen wake lock:',error)
+  }
+}
+
+async function requestScreenLock() {
+  if (!running || document.hidden || !navigator.wakeLock || screenLock || requestingScreenLock) return
+  requestingScreenLock = true
+  try {
+    const lock = await navigator.wakeLock.request('screen')
+    if (!running || document.hidden) {
+      void releaseScreenLock(lock)
+      return
+    }
+    if (lock.released) return
+    screenLock = lock
+    lock.addEventListener('release',() => {
+      if (screenLock === lock) screenLock = undefined
+    },{once:true})
+  } catch (error) {
+    console.warn('Could not request screen wake lock:',error)
+  } finally {
+    requestingScreenLock = false
+  }
+}
+
 function pause() {
   if (!running) return
   running = false
+  if (screenLock) {
+    const lock = screenLock
+    screenLock = undefined
+    void releaseScreenLock(lock)
+  }
   audio.stop()
   if (activity) {
     mark('stop')
@@ -595,6 +631,7 @@ function toggleRide(event) {
     companionControls(true)
   }
   running = true
+  void requestScreenLock()
   if (event.isTrusted) audio.start()
   waitingForPower = false
   if (!storageError) message('')
@@ -634,6 +671,7 @@ $('downloadRide').onclick = () => {
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pause()
+  else void requestScreenLock()
 })
 window.addEventListener('pagehide', () => {
   pause()
