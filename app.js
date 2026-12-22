@@ -40,9 +40,10 @@ let graphicsLost = false, notice = ''
 const draw = createWorld()
 const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}`))
 const companions = createCompanions({readLastCompletedTrace})
-let track, ride, running = false, project, selected, activity, latest
+let track, ride, running = false, starting = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
 let workout = null, workoutStart = 0, workoutAt
+let profileMin = 0, profileRise = 1
 if (new URLSearchParams(location.search).get('test')==='1') {
   window.__veloTest = {
     seek(distance) {
@@ -93,6 +94,7 @@ function actions() {
   $('endRide').hidden = !activity
   $('discardRide').hidden = !activity
   $('downloadRide').hidden = !latest
+  $('summaryDownload').hidden = !latest
 }
 
 function setStorageBusy(busy) {
@@ -128,7 +130,7 @@ function sample(now = Date.now()) {
     const power = fresh('power'), cadence = fresh('cadence')
     if (power !== undefined) record.power = power
     if (cadence !== undefined) record.cadence = cadence
-  }
+  } else record.power = Number($('power').value)
   const heart = fresh('heart')
   if (devices.heart && heart !== undefined) record.heartRate = heart
   activity.samples.push(record)
@@ -160,6 +162,7 @@ async function complete(completed) {
     companionControls(false)
     if (completed) refreshTrace()
     message(completed ? `Finished in ${formatTime(ride.time)}` : 'Ride ended. Download the FIT file when ready.')
+    showSummary(finished,completed)
   } catch (error) {
     storageFailure(error)
   } finally {
@@ -177,6 +180,8 @@ function chart() {
     return [low,high-low]
   }
   const [x,width] = bounds('x'), [z,height] = bounds('z'), [y,rise] = bounds('y')
+  profileMin = y
+  profileRise = rise
   const scale = Math.min(216/width,116/height)
   project = p => [120+(p.x-x-width/2)*scale,70+(p.z-z-height/2)*scale]
   const line = [], profile = []
@@ -188,6 +193,29 @@ function chart() {
   $('line').setAttribute('d','M'+line.join(' L'))
   $('elevation').setAttribute('d',`M0,50 L${profile.join(' L')} L800,50Z`)
   marker('finish',track.length)
+  profileMarker(0)
+}
+
+function profileMarker(distance) {
+  const point = track.at(distance)
+  const percent = Math.max(0,Math.min(100,100*distance/track.length))
+  $('profileRider').setAttribute('cx',(800*percent/100).toFixed(2))
+  $('profileRider').setAttribute('cy',(44-40*(point.y-profileMin)/Math.max(profileRise,1)).toFixed(2))
+  $('profile').setAttribute('aria-valuenow',percent.toFixed(1))
+  text('profileLabel',`${selected.name} elevation profile, rider at ${percent.toFixed(0)} percent`)
+  $('progress').setAttribute('d',`M${(800*percent/100).toFixed(2)},0v48`)
+}
+
+function showSummary(recording,completed) {
+  const powers = recording.samples.map(sample => sample.power).filter(Number.isFinite)
+  text('summaryKicker',completed ? 'RIDE COMPLETE' : 'RIDE SAVED')
+  text('summaryTitle',recording.routeName)
+  text('summaryDescription',completed ? 'A great ride. Your finish is saved on this device.' : 'Your ride is saved on this device and ready to download.')
+  text('summaryTime',formatTime(ride.time))
+  text('summaryDistance',miles(ride.distance))
+  text('summaryGain',feet(track.at(ride.distance).gain))
+  text('summaryPower',powers.length ? Math.max(...powers) : '--')
+  $('summary').showModal()
 }
 
 function marker(id,d) {
@@ -364,6 +392,14 @@ $('workoutClear').onclick = () => {
   $('workoutDisplay').hidden = true
   $('workouts').close()
 }
+$('summaryClose').onclick = $('summaryCloseAction').onclick = () => $('summary').close()
+$('summaryDownload').onclick = () => {
+  $('summary').close()
+  $('downloadRide').click()
+}
+$('summary').addEventListener('click',event => {
+  if (event.target === $('summary')) $('summary').close()
+})
 $('paceEnabled').onchange = () => companionControls(started && ride.distance < track.length)
 
 function clearControl() {
@@ -573,7 +609,7 @@ $('scene').addEventListener('webglcontextlost',event => {
   graphicsLost = true
   $('ride').disabled = true
   if (running) pause()
-  else checkpoint()
+  else if (!starting) checkpoint()
   updateNotice()
 })
 $('scene').addEventListener('webglcontextrestored',() => {
@@ -666,8 +702,10 @@ async function toggleRide(event) {
   }
   mark('start')
   if (event.isTrusted) audio.start()
+  starting = true
   setStorageBusy(true)
   const saved = await checkpoint()
+  starting = false
   setStorageBusy(false)
   if (!saved) {
     audio.stop()
@@ -679,6 +717,11 @@ async function toggleRide(event) {
     return
   }
   actions()
+  if (graphicsLost) {
+    running = true
+    pause()
+    return
+  }
   if (!started) {
     companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
       kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
@@ -800,10 +843,17 @@ function frame(now) {
   text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
   text('speed',(ride.speed*2.23694).toFixed(1))
   text('time',formatTime(ride.time))
+  profileMarker(d)
+  const gradient = grade <= -1 ? 'downhill' : grade >= 8 ? 'steep' : grade >= 3 ? 'uphill' : 'flat'
+  if ($('gradient').dataset.gradient !== gradient) $('gradient').dataset.gradient = gradient
   if (workout) {
-    const step = workoutAt(workout,ride.time-workoutStart,$('ftp').valueAsNumber)
+    const elapsed = ride.time-workoutStart
+    const step = workoutAt(workout,elapsed,$('ftp').valueAsNumber)
     text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
     text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+    const progress = Math.min(100,100*elapsed/workout.total)
+    $('workoutProgress').setAttribute('aria-valuenow',progress.toFixed(0))
+    $('workoutProgress').firstElementChild.style.width=`${progress}%`
   }
   text('distance',miles(d))
   remainingText(d)
@@ -811,7 +861,6 @@ function frame(now) {
   text('alt',feet(point.y)+' ft')
   text('grade',grade.toFixed(1)+'%')
   marker('location',d)
-  $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
   draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
     cinema:document.body.classList.contains('cinema'),companions:positions})
   if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)

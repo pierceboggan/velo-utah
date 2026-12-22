@@ -18,11 +18,11 @@
     <button id="openGarage" aria-haspopup="dialog">Garage</button>
     <button id="devices"><svg viewBox="0 0 24 24"><path d="M5 6l13 11-6 5V2l6 5L5 18"/></svg><span>Devices</span></button>
   </header>
-  <aside class="panel stats">
-    <div class="power"><svg viewBox="0 0 24 24"><path d="M14 2L4 14h7l-1 8 10-13h-7Z"/></svg><b id="watts">180</b> W</div>
-    <div><span>Speed</span><strong id="speed">0.0</strong> mph</div>
-    <div><span>Cadence</span><strong id="rpm">--</strong> rpm</div>
-    <div><span>Heart rate</span><strong id="hr">--</strong> bpm</div>
+  <aside class="panel stats" aria-label="Live ride metrics">
+    <div class="power"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2L4 14h7l-1 8 10-13h-7Z"/></svg><div><small>Power</small><div class="reading"><b id="watts">180</b><span>W</span></div></div></div>
+    <div class="stat-tile"><span>Speed <small>mph</small></span><div class="reading"><strong id="speed">0.0</strong></div></div>
+    <div class="stat-tile"><span>Cadence <small>rpm</small></span><div class="reading"><strong id="rpm">--</strong></div></div>
+    <div class="stat-tile"><span>Heart rate <small>bpm</small></span><div class="reading"><strong id="hr">--</strong></div></div>
     <div class="manual"><label for="power">Manual power</label><input id="power" type="range" min="0" max="600" step="5" value="180"></div>
   </aside>
   <aside class="panel map">
@@ -34,7 +34,7 @@
       <circle id="finish" r="5" fill="white"/>
       <circle id="location" r="6" fill="#ff612b" stroke="white" stroke-width="2"/>
     </svg>
-    <div class="grade"><strong id="grade"></strong> grade <span id="alt"></span></div>
+    <div class="grade" id="gradient" data-gradient="flat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 18 4M8 4h10v10"/></svg><strong id="grade"></strong><span>grade</span><span id="alt"></span></div>
     <div class="companion-gap" id="paceGap" hidden></div>
     <div class="companion-gap" id="pastGap" hidden></div>
   </aside>
@@ -44,6 +44,7 @@
       <small id="workoutName"></small>
       <strong id="workoutTarget"></strong>
       <div id="workoutStep"></div>
+      <div id="workoutProgress" role="progressbar" aria-label="Workout progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
     </div>
   </aside>
   <div id="notice" role="status" hidden></div>
@@ -61,11 +62,29 @@
       <button id="discardRide" hidden>Discard ride</button>
       <button id="downloadRide" hidden>Download FIT</button>
     </div>
-    <svg id="profile" viewBox="0 0 800 48" preserveAspectRatio="none" aria-label="Elevation profile">
+    <svg id="profile" viewBox="0 0 800 48" preserveAspectRatio="none" role="progressbar" aria-label="Route elevation profile" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <title id="profileLabel">Route elevation profile, rider at start</title>
       <path id="elevation" fill="#446173" stroke="#a8c7d4" stroke-width="1.5"/>
       <path id="progress" stroke="#ff713d" stroke-width="4"/>
+      <circle id="profileRider" r="5" fill="#ff713d" stroke="#fff" stroke-width="2"/>
     </svg>
   </footer>
+  <dialog id="summary" aria-labelledby="summaryTitle" aria-describedby="summaryDescription">
+    <button class="summary-close" id="summaryClose" aria-label="Close ride summary">&times;</button>
+    <div class="summary-kicker" id="summaryKicker">RIDE COMPLETE</div>
+    <h2 id="summaryTitle">Ride summary</h2>
+    <p id="summaryDescription"></p>
+    <div class="summary-stats">
+      <div><small>Ride time</small><strong id="summaryTime"></strong></div>
+      <div><small>Distance</small><strong><span id="summaryDistance"></span> <span>mi</span></strong></div>
+      <div><small>Climbed</small><strong><span id="summaryGain"></span> <span>ft</span></strong></div>
+      <div><small>Peak power</small><strong><span id="summaryPower"></span> <span>W</span></strong></div>
+    </div>
+    <div class="summary-actions">
+      <button id="summaryCloseAction">Back to ride</button>
+      <button class="primary" id="summaryDownload">Download FIT</button>
+    </div>
+  </dialog>
   <dialog id="settings">
     <form method="dialog"><button aria-label="Close">&times;</button></form>
     <h2>Ride setup</h2>
