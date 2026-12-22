@@ -50,11 +50,12 @@ if (new URLSearchParams(location.search).get('test')==='1') {
       if (!Number.isFinite(distance) || distance<0 || distance>track.length) throw Error('Invalid ride distance')
       ride.distance = distance
     },
-    stats:draw.stats,cells:draw.cellArrays
+    stats:draw.stats,cells:draw.cellArrays,loadRideState
   }
 }
 let resistance, lastGrade, lastWrite = 0, writing = false
 let storageError = ''
+let storageBusy = false
 const devices = {}
 const readings = {}
 let trainerMode = false, waitingForPower = false
@@ -81,10 +82,19 @@ function actions() {
   $('downloadRide').hidden = !latest
 }
 
-function checkpoint() {
+function setStorageBusy(busy) {
+  storageBusy = busy
+  for (const id of ['ride','endRide','discardRide','choose','workoutChoose']) $(id).disabled = busy
+}
+
+function requestPersistentStorage() {
+  navigator.storage?.persist?.().catch(error => console.warn('Could not request persistent ride storage.',error))
+}
+
+async function checkpoint() {
   if (!activity) return true
   try {
-    saveCheckpoint(activity)
+    await saveCheckpoint(activity)
     storageError = ''
     return true
   } catch (error) {
@@ -116,17 +126,17 @@ function mark(type) {
   activity.events.push({timestamp,type})
 }
 
-function complete(completed) {
-  if (!activity) return
-  const finished = structuredClone(activity)
+async function complete(completed) {
+  if (!activity || storageBusy) return
   const point = track.at(ride.distance), {lon,lat} = track.unproject(point.x,point.z)
   const timestamp = Date.now()
-  finished.samples.push({timestamp,elapsedSeconds:ride.time,distanceMeters:ride.distance,
-    latitude:lat,longitude:lon,altitude:point.y,speed:ride.speed})
-  finished.events.push({timestamp,type:'stop'})
-  finished.completed = completed
+  const finished = {...activity,completed,
+    samples:[...activity.samples,{timestamp,elapsedSeconds:ride.time,distanceMeters:ride.distance,
+      latitude:lat,longitude:lon,altitude:point.y,speed:ride.speed}],
+    events:[...activity.events,{timestamp,type:'stop'}]}
+  setStorageBusy(true)
   try {
-    finishRide(finished,completed)
+    await finishRide(finished,completed)
     latest = finished
     activity = null
     storageError = ''
@@ -138,6 +148,8 @@ function complete(completed) {
     message(completed ? `Finished in ${formatTime(ride.time)}` : 'Ride ended. Download the FIT file when ready.')
   } catch (error) {
     storageFailure(error)
+  } finally {
+    setStorageBusy(false)
   }
 }
 
@@ -202,19 +214,28 @@ function refreshTrace() {
   })
 }
 
-function select(route, imported, restoring = false) {
+async function chooseRoute(route,imported) {
+  if (storageBusy) return
   pause()
-  if (activity && !restoring) {
-    if (!confirm('Changing routes discards your unfinished ride. Continue?')) return false
+  if (activity) {
+    if (!confirm('Changing routes discards your unfinished ride. Continue?')) return
+    setStorageBusy(true)
     try {
-      discardCheckpoint()
+      await discardCheckpoint()
       activity = null
+      storageError = ''
       actions()
     } catch (error) {
       storageFailure(error)
-      return false
+      return
+    } finally {
+      setStorageBusy(false)
     }
   }
+  select(route,imported)
+}
+
+function select(route,imported) {
   reset()
   track = imported ?? course(route.points)
   selected = {name:route.name,points:track.points,key:routeKeyForPoints(track.points),imported:!!imported}
@@ -229,7 +250,6 @@ function select(route, imported, restoring = false) {
   remainingText(0)
   chart()
   $('routes').close()
-  return true
 }
 
 for (const route of routes) {
@@ -240,14 +260,14 @@ for (const route of routes) {
   preview.className = 'route-preview'
   preview.textContent = previewText(course(route.points))
   button.append(name,preview)
-  button.onclick = () => select(route)
+  button.onclick = () => chooseRoute(route)
   $('list').append(button)
 }
 $('file').onchange = async event => {
   const file = event.target.files[0]
   if (!file) return
   try {
-    select({name:file.name.replace(/\.gpx$/i,'')},readGPX(await file.text()))
+    await chooseRoute({name:file.name.replace(/\.gpx$/i,'')},readGPX(await file.text()))
   } catch (error) {
     text('fileError',error.message)
   }
@@ -471,7 +491,8 @@ document.addEventListener('keydown',event => {
     toggleRide(event)
   }
 })
-function toggleRide(event) {
+async function toggleRide(event) {
+  if (storageBusy) return
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
@@ -497,23 +518,27 @@ function toggleRide(event) {
     $('paceTarget').reportValidity()
     return
   }
-  if (!activity) {
+  const newRide = !activity
+  if (newRide) {
     activity = {routeKey:selected.key,routeName:selected.name,points:selected.points,imported:selected.imported,
       startedAt:Date.now(),samples:[],events:[]}
-    mark('start')
-    if (!checkpoint()) {
-      activity = null
-      return
-    }
-    actions()
-  } else {
-    mark('start')
-    if (!checkpoint()) {
+    requestPersistentStorage()
+  }
+  mark('start')
+  if (event.isTrusted) audio.start()
+  setStorageBusy(true)
+  const saved = await checkpoint()
+  setStorageBusy(false)
+  if (!saved) {
+    audio.stop()
+    if (newRide) activity = null
+    else {
       activity.events.pop()
       activity.samples.pop()
-      return
     }
+    return
   }
+  actions()
   if (!started) {
     companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
       kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
@@ -522,27 +547,30 @@ function toggleRide(event) {
     companionControls(true)
   }
   running = true
-  if (event.isTrusted) audio.start()
   waitingForPower = false
   if (!storageError) message('')
   text('ride','Pause')
+  if (document.hidden) pause()
 }
 $('ride').onclick = toggleRide
 $('endRide').onclick = () => {
   pause()
   if (activity && confirm('End this ride and keep it for FIT download?')) complete(false)
 }
-$('discardRide').onclick = () => {
+$('discardRide').onclick = async () => {
   pause()
   if (!activity || !confirm('Discard this unfinished ride?')) return
+  setStorageBusy(true)
   try {
-    discardCheckpoint()
+    await discardCheckpoint()
     activity = null
     storageError = ''
     reset()
     actions()
   } catch (error) {
     storageFailure(error)
+  } finally {
+    setStorageBusy(false)
   }
 }
 $('downloadRide').onclick = () => {
@@ -600,7 +628,10 @@ function frame(now) {
       if (!storageError) message('Ride recording limit reached. End the ride to save it.')
     } else if (ride.time-activity.samples.at(-1).elapsedSeconds >= 5) {
       sample()
-      if (!checkpoint()) pause()
+      const recording = activity
+      checkpoint().then(saved => {
+        if (!saved && activity === recording) pause()
+      })
     }
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
@@ -637,36 +668,43 @@ function frame(now) {
   if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)
   requestAnimationFrame(frame)
 }
-try {
-  const saved = loadRideState()
-  latest = saved.latest
-  if (saved.checkpoint) {
-    const savedRide = saved.checkpoint
-    const restoredTrack = course(savedRide.points)
-    const lastSample = savedRide.samples.at(-1)
-    if (savedRide.routeKey !== routeKeyForPoints(savedRide.points) || !lastSample ||
-        !Number.isFinite(lastSample.distanceMeters) || lastSample.distanceMeters < 0 ||
-        lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
-        lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
-      throw Error('Saved ride checkpoint is invalid.')
-    const summit = !savedRide.imported && routes.some(route =>
-      route.summit && routeKeyForPoints(route.points) === savedRide.routeKey)
-    select({name:savedRide.routeName,points:savedRide.points,summit},savedRide.imported ? restoredTrack : undefined,true)
-    ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
-    activity = savedRide
-    if (activity.events.at(-1)?.type === 'start') {
-      activity.events.push({timestamp:lastSample.timestamp,type:'stop'})
-      checkpoint()
-    }
-    text('ride','Resume')
-    if (!storageError) message('Ride recovered and paused. Select Resume to continue.')
-  } else select(routes[0])
-} catch (error) {
-  select(routes[0])
-  storageFailure(error)
+async function restoreRide() {
+  setStorageBusy(true)
+  try {
+    const saved = await loadRideState()
+    latest = saved.latest
+    if (saved.checkpoint || latest || saved.traces.length) requestPersistentStorage()
+    if (saved.checkpoint) {
+      const savedRide = saved.checkpoint
+      const restoredTrack = course(savedRide.points)
+      const lastSample = savedRide.samples.at(-1)
+      if (savedRide.routeKey !== routeKeyForPoints(savedRide.points) || !lastSample ||
+          !Number.isFinite(lastSample.distanceMeters) || lastSample.distanceMeters < 0 ||
+          lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
+          lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
+        throw Error('Saved ride checkpoint is invalid.')
+      const summit = !savedRide.imported && routes.some(route =>
+        route.summit && routeKeyForPoints(route.points) === savedRide.routeKey)
+      select({name:savedRide.routeName,points:savedRide.points,summit},savedRide.imported ? restoredTrack : undefined)
+      ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
+      activity = savedRide
+      if (activity.events.at(-1)?.type === 'start') {
+        activity.events.push({timestamp:lastSample.timestamp,type:'stop'})
+        await checkpoint()
+      }
+      text('ride','Resume')
+      if (!storageError) message('Ride recovered and paused. Select Resume to continue.')
+    } else select(routes[0])
+  } catch (error) {
+    select(routes[0])
+    storageFailure(error)
+  }
+  setStorageBusy(false)
+  actions()
+  last = performance.now()
+  requestAnimationFrame(frame)
 }
-actions()
-requestAnimationFrame(frame)
+restoreRide()
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(error => message(`Offline setup failed: ${error.message}`))
 }
