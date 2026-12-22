@@ -744,6 +744,7 @@ function formatTime(seconds) {
   return parts.map(n => String(n).padStart(2,'0')).join(':')
 }
 let last = performance.now()
+let hudLast = -Infinity
 function frame(now) {
   const dt = Math.max(0,Math.min((now-last)/1000,.5))
   last = now
@@ -779,33 +780,36 @@ function frame(now) {
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
   const positions = companions.positions(ride.time)
-  for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
-    const distance = positions[kind]
-    $(kind+'Gap').hidden = distance === null
-    if (distance !== null) {
-      const gap = Math.round(distance-d)
-      text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+  if (!running || now-hudLast >= 100) {
+    hudLast = now
+    for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
+      const distance = positions[kind]
+      $(kind+'Gap').hidden = distance === null
+      if (distance !== null) {
+        const gap = Math.round(distance-d)
+        text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+      }
     }
+    if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
+      setGrade(grade)
+    text('watts',watts ?? '--')
+    text('rpm',cadence === undefined ? '--' : Math.round(cadence))
+    text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
+    text('speed',(ride.speed*2.23694).toFixed(1))
+    text('time',formatTime(ride.time))
+    if (workout) {
+      const step = workoutAt(workout,ride.time-workoutStart,$('ftp').valueAsNumber)
+      text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
+      text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+    }
+    text('distance',miles(d))
+    remainingText(d)
+    text('gain',feet(point.gain))
+    text('alt',feet(point.y)+' ft')
+    text('grade',grade.toFixed(1)+'%')
+    marker('location',d)
+    $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
   }
-  if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
-    setGrade(grade)
-  text('watts',watts ?? '--')
-  text('rpm',cadence === undefined ? '--' : Math.round(cadence))
-  text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
-  text('speed',(ride.speed*2.23694).toFixed(1))
-  text('time',formatTime(ride.time))
-  if (workout) {
-    const step = workoutAt(workout,ride.time-workoutStart,$('ftp').valueAsNumber)
-    text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
-    text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
-  }
-  text('distance',miles(d))
-  remainingText(d)
-  text('gain',feet(point.gain))
-  text('alt',feet(point.y)+' ft')
-  text('grade',grade.toFixed(1)+'%')
-  marker('location',d)
-  $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
   draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
     cinema:document.body.classList.contains('cinema'),companions:positions})
   if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)

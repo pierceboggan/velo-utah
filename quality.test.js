@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import {strict as assert} from 'node:assert'
-import {adaptiveQuality,qualitySelection} from './quality.js'
+import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 
 test('invalid saved quality uses auto', () => {
   assert.equal(qualitySelection('missing'),'auto')
@@ -31,4 +31,9 @@ test('reset discards a partial run of slow frames', () => {
   assert.equal(auto.level,'high')
   for (let i=0;i<39;i++) auto.sample(50)
   assert.equal(auto.level,'medium')
+})
+
+test('procedural scenery reach shrinks at lower quality', () => {
+  assert.ok(qualities.low.proceduralAhead < qualities.medium.proceduralAhead)
+  assert.ok(qualities.medium.proceduralAhead < qualities.high.proceduralAhead)
 })

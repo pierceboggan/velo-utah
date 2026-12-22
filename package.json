@@ -14,7 +14,8 @@
     "test:coverage": "node --test --experimental-test-coverage *.test.js",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
-    "demo": "node scripts/record-demo.js"
+    "demo": "node scripts/record-demo.js",
+    "profile:ride": "node scripts/profile-ride.js"
   },
   "dependencies": {
     "3d-tiles-renderer": "0.5.4",

@@ -1,0 +1,55 @@
+{
+  "generatedAt": "2026-12-22T21:49:32.851Z",
+  "conditions": {
+    "browser": "chromium",
+    "quality": "medium",
+    "durationSeconds": 3,
+    "samples": [
+      0,
+      500,
+      2000
+    ]
+  },
+  "results": {
+    "desktop": {
+      "0": {
+        "frameP50Ms": 1183.3,
+        "frameP95Ms": 1333.3,
+        "drawCalls": 635,
+        "triangles": 1545035
+      },
+      "500": {
+        "frameP50Ms": 0,
+        "frameP95Ms": 0,
+        "drawCalls": 124,
+        "triangles": 306259
+      },
+      "2000": {
+        "frameP50Ms": 4849.8,
+        "frameP95Ms": 4849.8,
+        "drawCalls": 119,
+        "triangles": 256904
+      }
+    },
+    "mobile": {
+      "0": {
+        "frameP50Ms": 866.6,
+        "frameP95Ms": 1833.2,
+        "drawCalls": 847,
+        "triangles": 1947596
+      },
+      "500": {
+        "frameP50Ms": 666.7,
+        "frameP95Ms": 666.7,
+        "drawCalls": 357,
+        "triangles": 745722
+      },
+      "2000": {
+        "frameP50Ms": 283.4,
+        "frameP95Ms": 1816.6,
+        "drawCalls": 539,
+        "triangles": 1162344
+      }
+    }
+  }
+}

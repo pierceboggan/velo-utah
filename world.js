@@ -536,7 +536,8 @@ export function world(canvas,onError) {
       mesh.material.dispose()
       chunks.delete(key)
     }
-    for (let key=start-48;!authored && key<=start+(live?192:432);key+=48) {
+    const proceduralAhead = next==='procedural' ? qualities[level].proceduralAhead : 432
+    for (let key=start-48;!authored && key<=start+(live?192:aerial?432:proceduralAhead);key+=48) {
       if (chunks.has(key)) continue
       const mesh = live ? pavement(track,key,probe,true)
         : aerial ? pavement(track,key,photos.elevation) : roadside(track,key)
@@ -630,6 +631,7 @@ export function world(canvas,onError) {
   }
   draw.stats = () => ({
     ...renderer.info.memory,programs:renderer.info.programs.length,frame:renderer.info.render.frame,
+    drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
     lighting:sky.preset,contextLost:renderer.getContext().isContextLost()
   })
   draw.cellArrays = () => terrain?.group.getObjectByName('groundcover').children
