@@ -12,6 +12,16 @@ const test = base.extend({
 
 test.beforeEach(async ({page},info) => {
   if (/trainer|disconnect/.test(info.title)) await installTrainer(page)
+  if (info.title.startsWith('ride audio')) await page.addInitScript(() => {
+    localStorage.setItem('velo-utah:quality','low')
+    const NativeAudioContext = window.AudioContext
+    window.AudioContext = class extends NativeAudioContext {
+      constructor() {
+        super()
+        window.rideAudioContext = this
+      }
+    }
+  })
   await page.goto('/')
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#notice')).toBeHidden()
@@ -39,17 +49,6 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
 })
 
 test('ride audio waits for a gesture, pauses and remembers settings offline', async ({page,context}) => {
-  await page.addInitScript(() => {
-    const NativeAudioContext = window.AudioContext
-    window.AudioContext = class extends NativeAudioContext {
-      constructor() {
-        super()
-        window.rideAudioContext = this
-      }
-    }
-  })
-  await page.reload()
-  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   const state = () => page.evaluate(() => window.rideAudioContext?.state ?? 'uncreated')
   expect(await state()).toBe('uncreated')
   await page.locator('#power').fill('240')
@@ -74,6 +73,8 @@ test('ride audio waits for a gesture, pauses and remembers settings offline', as
   await expect(page.locator('#soundBalance')).toHaveValue('65')
   await expect(page.locator('#soundMute')).toBeChecked()
   await page.locator('#soundMute').uncheck()
+  await page.locator('#settings').getByRole('button',{name:'Close',exact:true}).click()
+  await page.locator('#ride').click()
   await expect.poll(state).toBe('running')
   await expect(page.locator('#soundError')).toBeEmpty()
 })
