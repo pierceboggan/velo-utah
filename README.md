@@ -13,6 +13,18 @@ trainer or the on-screen power slider, and its scenery is saved for offline ride
 The video shows route selection, simulated power, the close chase camera, and
 device setup. It does not verify physical trainer pairing.
 
+### Screenshots
+
+| | |
+| --- | --- |
+| ![Climbing Guardsman Pass at golden hour with ride data showing distance to the summit](docs/ride-guardsman-golden-hour.jpg) | ![Golden aspens along Empire Pass in peak fall](docs/empire-pass-peak-fall.jpg) |
+| Guardsman Pass at golden hour, with the distance and gain left to the summit | Empire Pass in peak fall |
+| ![Early snow on the upper slopes of Guardsman Pass under a clear sky](docs/guardsman-early-snow.jpg) | ![The Kamas Loop at dawn under high clouds](docs/kamas-loop-dawn.jpg) |
+| Early snow on Guardsman Pass | Kamas Loop at dawn |
+
+Captured from a production build with **High** quality. Press **H** during a ride
+to hide the ride data, as in the last three shots.
+
 ## Start riding
 
 ### Quick start
@@ -78,6 +90,8 @@ Bluetooth needs a secure connection: use localhost or serve Velo Utah over HTTPS
 
 Open **Garage** to change the bike, kit, helmet, socks, shoes, and rider
 appearance. **Save look** keeps the choice in this browser.
+
+![The Garage dialog with a live 3D preview of the rider and bike next to frame, wheel, and kit options](docs/garage.jpg)
 
 ### Workouts
 
