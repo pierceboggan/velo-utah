@@ -38,6 +38,7 @@ function createWorld() {
     throw error
   }
 }
+let graphicsLost = false, notice = ''
 const draw = createWorld()
 const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}`))
 const companions = createCompanions({readLastCompletedTrace})
@@ -71,6 +72,14 @@ function waitForTrainer() {
 }
 
 function message(value) {
+  notice = value
+  updateNotice()
+}
+
+function updateNotice() {
+  const value = graphicsLost
+    ? ['3D graphics interrupted. Waiting for recovery. Reload if the scene stays blank.',storageError].filter(Boolean).join(' ')
+    : notice
   text('notice',value)
   $('notice').hidden = !value
 }
@@ -471,6 +480,19 @@ function pause() {
   setGrade(0)
   text('ride','Resume')
 }
+$('scene').addEventListener('webglcontextlost',event => {
+  event.preventDefault()
+  graphicsLost = true
+  $('ride').disabled = true
+  if (running) pause()
+  else checkpoint()
+  updateNotice()
+})
+$('scene').addEventListener('webglcontextrestored',() => {
+  graphicsLost = false
+  $('ride').disabled = false
+  updateNotice()
+})
 function cinema(enabled) {
   document.body.classList.toggle('cinema',enabled)
   $('cinema').setAttribute('aria-label',enabled ? 'Show ride data' : 'Hide ride data')
@@ -522,6 +544,7 @@ document.addEventListener('keydown',event => {
   }
 })
 function toggleRide(event) {
+  if (graphicsLost) return
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
