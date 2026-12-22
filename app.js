@@ -3,6 +3,7 @@ import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
+import {parseWorkout,workoutAt,starterWorkout} from './workout.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -20,6 +21,7 @@ function createWorld() {
 }
 const draw = createWorld()
 let track, ride, running = false, project
+let workout = null, workoutStart = 0
 let resistance, lastGrade, lastWrite = 0, writing = false
 const devices = {}
 const readings = {}
@@ -60,6 +62,7 @@ function marker(id,d) {
 
 function reset() {
   ride = {distance:0,time:0,speed:0}
+  workoutStart = 0
   text('ride','Start ride')
   message('')
 }
@@ -102,6 +105,37 @@ $('devices').onclick = () => {
   pause()
   text('error','')
   $('settings').showModal()
+}
+$('workoutChoose').onclick = () => {
+  pause()
+  text('workoutError','')
+  $('workouts').showModal()
+}
+function chooseWorkout(selected) {
+  if (!$('ftp').reportValidity()) return false
+  workout = selected
+  workoutStart = ride.time
+  text('workoutName',workout.name)
+  $('workoutDisplay').hidden = false
+  $('workouts').close()
+  return true
+}
+$('starter').onclick = () => chooseWorkout(starterWorkout)
+$('workoutFile').onchange = async event => {
+  const file = event.target.files[0]
+  if (!file) return
+  try {
+    chooseWorkout(parseWorkout(await file.text()))
+    text('workoutError','')
+  } catch (error) {
+    text('workoutError',error.message)
+  }
+  event.target.value = ''
+}
+$('workoutClear').onclick = () => {
+  workout = null
+  $('workoutDisplay').hidden = true
+  $('workouts').close()
 }
 
 function clearControl() {
@@ -233,6 +267,11 @@ $('ride').onclick = () => {
     $('kg').reportValidity()
     return
   }
+  if (workout && !$('ftp').checkValidity()) {
+    $('workouts').showModal()
+    $('ftp').reportValidity()
+    return
+  }
   if (ride.distance >= track.length) reset()
   running = true
   message('')
@@ -279,6 +318,11 @@ function frame(now) {
   text('hr',devices.heart ? fresh('heart') ?? '--' : '--')
   text('speed',(ride.speed*2.23694).toFixed(1))
   text('time',formatTime(ride.time))
+  if (workout) {
+    const step = workoutAt(workout,ride.time-workoutStart,$('ftp').valueAsNumber)
+    text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
+    text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+  }
   text('distance',miles(d))
   text('remaining',miles(track.length-d))
   text('gain',feet(point.gain))

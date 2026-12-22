@@ -111,6 +111,39 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+### Workouts
+
+Choose **Workout** on any route, enter your FTP in watts, and select the starter
+session or import a `.zwo` file. The file stays on your device and import works
+offline. The target and step countdown follow active ride time; pauses, hidden
+tabs, and missing trainer power stop the clock. Selecting a workout starts it
+at the current ride time. Changing routes or riding again restarts the selected
+workout. A route can finish before the workout. Free ride has no power target.
+Targets are on-screen guidance only; grade-based trainer control is unchanged.
+
+The supported ZWO subset is cycling (`sportType` bike or omitted), with one
+`workout` containing these steps:
+
+| Step | Required attributes |
+| --- | --- |
+| `Warmup`, `Cooldown`, `Ramp` | `Duration`, `PowerLow`, `PowerHigh` |
+| `SteadyState` | `Duration`, `Power` |
+| `IntervalsT` | `Repeat`, `OnDuration`, `OffDuration`, `OnPower`, `OffPower` |
+| `FreeRide` | `Duration` |
+
+Durations are positive seconds and powers are FTP multipliers from 0 to 10.
+Ramps interpolate from `PowerLow` to `PowerHigh`, including descending ramps.
+Repeats alternate work and recovery, ending with recovery. The maximum workout
+length is 24 hours and the maximum is 10,000 expanded steps. Supported metadata
+is `author`, `name`, `description`, `sportType`, and `tags`. Other steps,
+attributes, nested step content such as text events, and invalid values are
+rejected with an error.
+
+Workout selection and elapsed time are currently in memory. A future ride
+recorder can restore the selected normalized workout (`name`, `steps`, `total`)
+and its elapsed active seconds, then set the workout's start offset to restored
+ride time minus workout elapsed time. FTP must also be restored with the ride.
+
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
 
@@ -174,6 +207,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | --- | --- |
 | `app.js` | Ride lifecycle, controls, telemetry, and sensor freshness |
 | `ride.js` | Bundled routes, GPX parsing, route sampling, and power-based physics |
+| `workout.js` | ZWO subset parsing and active-time workout targets |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
