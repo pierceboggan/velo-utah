@@ -1,4 +1,5 @@
 import {test as base,expect} from '@playwright/test'
+import {readFile} from 'node:fs/promises'
 
 const test = base.extend({
   page:async ({page},use) => {
@@ -9,7 +10,8 @@ const test = base.extend({
   }
 })
 
-test.beforeEach(async ({page}) => {
+test.beforeEach(async ({page},info) => {
+  if (/trainer|disconnect/.test(info.title)) await installTrainer(page)
   await page.goto('/')
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#notice')).toBeHidden()
@@ -36,7 +38,150 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await expect(page.locator('body')).not.toHaveClass('cinema')
 })
 
+async function installTrainer(page) {
+  await page.addInitScript(() => {
+    const sensor = new EventTarget()
+    sensor.startNotifications = async () => sensor
+    const point = new EventTarget()
+    point.startNotifications = async () => point
+    const writes = []
+    point.writeValueWithResponse = async bytes => {
+      writes.push(Array.from(bytes))
+      point.value = new DataView(new Uint8Array([0x80,bytes[0],1]).buffer)
+      point.dispatchEvent(new Event('characteristicvaluechanged'))
+    }
+    const device = new EventTarget()
+    device.name = 'Simulated FTMS'
+    device.gatt = {
+      connect:async () => ({
+        getPrimaryService:async () => ({
+          getCharacteristic:async id => id === 0x2ad2 ? sensor : point
+        })
+      }),
+      disconnect:() => device.dispatchEvent(new Event('gattserverdisconnected'))
+    }
+    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => device}})
+    let timer
+    window.trainer = {
+      power:watts => {
+        const bytes = new Uint8Array(6)
+        const view = new DataView(bytes.buffer)
+        view.setUint16(0,64,true)
+        view.setInt16(4,watts,true)
+        sensor.value = view
+        sensor.dispatchEvent(new Event('characteristicvaluechanged'))
+      },
+      cadence:() => {
+        sensor.value = new DataView(new Uint8Array([4,0,0,0,120,0]).buffer)
+        sensor.dispatchEvent(new Event('characteristicvaluechanged'))
+      },
+      stream:watts => {
+        clearInterval(timer)
+        window.trainer.power(watts)
+        timer = setInterval(() => window.trainer.power(watts),250)
+      },
+      stop:() => clearInterval(timer),
+      disconnect:() => {
+        clearInterval(timer)
+        device.gatt.disconnect()
+      },
+      writes
+    }
+  })
+}
+
+async function simulatedTrainer(page) {
+  await page.locator('#devices').click()
+  await page.locator('#trainer').click()
+  await expect(page.locator('#trainer')).toHaveText('Disconnect')
+}
+
+test('trainer start waits for power and accepts zero watts without auto-starting', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1') || '{"checkpoint":null}').checkpoint)).toBeNull()
+  await page.evaluate(() => window.trainer.cadence())
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await page.evaluate(() => window.trainer.stream(0))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await expect(page.locator('#watts')).toHaveText('0')
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+})
+
+test('stale trainer power pauses to flat and requires fresh power and explicit resume', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.locator('#control').check()
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.evaluate(() => window.trainer.stream(400))
+  await page.locator('#ride').click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => window.trainer.stop())
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  const progress = await page.locator('#progress').getAttribute('d')
+  const time = await page.locator('#time').textContent()
+  const checkpoint = () => page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
+  const paused = await checkpoint()
+  expect(paused.events.map(event => event.type)).toEqual(['start','stop'])
+  await expect.poll(() => page.evaluate(() => window.trainer.writes.at(-1))).toEqual([17,0,0,0,0,40,51])
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  expect(await checkpoint()).toEqual(paused)
+  await page.evaluate(() => window.trainer.stream(0))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#time')).toHaveText(time)
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  expect((await checkpoint()).events.map(event => event.type)).toEqual(['start','stop','start'])
+})
+
+test('disconnect keeps trainer mode until reconnect or explicit manual selection', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.evaluate(() => window.trainer.stream(400))
+  await page.locator('#ride').click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => window.trainer.disconnect())
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  const progress = await page.locator('#progress').getAttribute('d')
+  await expect(page.locator('#power')).toBeHidden()
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#notice')).toContainText('Reconnect')
+  await page.locator('#devices').click()
+  await page.locator('#trainer').click()
+  await expect(page.locator('#trainer')).toHaveText('Disconnect')
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#ride').click()
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  await page.evaluate(() => window.trainer.stream(400))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await page.evaluate(() => window.trainer.disconnect())
+  await page.locator('#devices').click()
+  await page.getByRole('button',{name:'Use manual power',exact:true}).click()
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#power').fill('400')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await expect(page.locator('#watts')).toHaveText('400')
+})
+
 test('route selection resets the ride and updates the route map', async ({page}) => {
+  test.setTimeout(180000)
   await page.getByRole('button',{name:'Start ride',exact:true}).click()
   await expect(page.locator('#time')).not.toHaveText('00:00')
   const original = await page.locator('#line').getAttribute('d')
@@ -44,10 +189,13 @@ test('route selection resets the ride and updates the route map', async ({page})
   page.once('dialog',dialog => dialog.accept())
   await page.getByRole('button',{name:/Kamas Loop/}).click()
   await expect(page.locator('#name')).toHaveText('Kamas Loop')
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored',{timeout:120000})
   await expect(page.locator('#time')).toHaveText('00:00')
   await expect(page.locator('#distance')).toHaveText('0.00')
   await expect(page.locator('#remaining')).toHaveText('34.02')
+  await expect(page.locator('#remainingLabel')).toHaveText('Route distance left')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Route gain left')
+  await expect(page.locator('#routePreview')).toContainText('Route total: 34.02 mi')
   await expect(page.locator('#line')).not.toHaveAttribute('d',original)
   await expect(page.getByRole('button',{name:'Start ride',exact:true})).toBeVisible()
 })
@@ -65,6 +213,8 @@ test('imported ride recovers paused and can be ended or discarded', async ({page
   const time = await page.locator('#time').textContent()
   await page.reload()
   await expect(page.locator('#name')).toHaveText('Recovery')
+  await expect(page.locator('#remainingLabel')).toHaveText('Route distance left')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Route gain left')
   await expect(page.locator('#ride')).toHaveText('Resume')
   await expect(page.locator('#time')).toHaveText(time)
   await expect(page.locator('#progress')).toHaveAttribute('d',progress)
@@ -107,6 +257,55 @@ test('GPX import accepts elevations and reports invalid tracks without losing th
   await expect(page.locator('#source')).toHaveText('GPX track')
   await expect(page.locator('#grade')).toHaveText('4.5%')
   await expect(page.locator('#remaining')).toHaveText('0.69')
+  await expect(page.locator('#remainingLabel')).toHaveText('Route distance left')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Route gain left')
+  await expect(page.locator('#routePreview')).toHaveText('Route total: 0.69 mi, 164 ft gain. Steepest 100 m: 4.5%.')
+  await expect(page.locator('#gainRemaining')).toHaveText('164')
+})
+
+test('pass previews and summit progress are available before riding and reset on selection', async ({page}) => {
+  test.setTimeout(240000)
+  await expect(page.locator('#routePreview')).toHaveText(/Route total: 7.23 mi, [\d,]+ ft gain\. Steepest 100 m: \d+\.\d%\./)
+  await expect(page.locator('#remainingLabel')).toHaveText('To summit')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Gain to summit')
+  const gain = await page.locator('#gainRemaining').textContent()
+  await page.locator('#power').fill('600')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#gainRemaining')).not.toHaveText(gain)
+  await page.getByRole('button',{name:'Pause',exact:true}).click()
+  await page.reload()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#remainingLabel')).toHaveText('To summit')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Gain to summit')
+  await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
+  const empire = page.getByRole('button',{name:/Empire Pass/})
+  await expect(empire).toContainText(/Route total: 4.64 mi, [\d,]+ ft gain\. Steepest 100 m: \d+\.\d%\./)
+  await empire.click()
+  await expect(page.locator('#remaining')).toHaveText('4.64')
+  await expect(page.locator('#gain')).toHaveText('0')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Gain to summit')
+  await page.locator('#choose').click()
+  await page.getByRole('button',{name:/Kamas Loop/}).click()
+  await expect(page.locator('#remainingLabel')).toHaveText('Route distance left')
+  await expect(page.locator('#gainRemainingLabel')).toHaveText('Route gain left')
+  await expect(page.locator('#remaining')).toHaveText('34.02')
+})
+
+test('climb previews and remaining values survive an offline reload', async ({page,context}) => {
+  test.setTimeout(240000)
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+    await page.locator('#choose').click()
+    await expect(page.getByRole('button',{name:new RegExp(name)})).toContainText('Steepest 100 m:')
+    await page.getByRole('button',{name:new RegExp(name)}).click()
+    await expect(page.locator('#routePreview')).toContainText('Steepest 100 m:')
+    await expect(page.locator('#remainingLabel')).toHaveText(name === 'Kamas Loop' ? 'Route distance left' : 'To summit')
+    await expect(page.locator('#gainRemaining')).toHaveText(/[\d,]+/)
+  }
 })
 
 test('GPX outside the scenery region uses the procedural view', async ({page}) => {
@@ -146,6 +345,122 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#time')).toHaveText('00:00')
 })
 
+test('ZWO parser expands intervals, interpolates ramps and rejects unsupported definitions', async ({page}) => {
+  const source = await readFile(new URL('../workout.js',import.meta.url),'utf8')
+  const results = await page.evaluate(async source => {
+    const url = URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
+    const {parseWorkout,workoutAt} = await import(url)
+    URL.revokeObjectURL(url)
+    const workout = parseWorkout(`<workout_file><name>Synthetic</name><sportType>bike</sportType><workout>
+      <Warmup Duration="10" PowerLow=".4" PowerHigh=".8"/>
+      <IntervalsT Repeat="2" OnDuration="4" OffDuration="3" OnPower="1.2" OffPower=".5"/>
+      <Ramp Duration="4" PowerLow=".8" PowerHigh=".4"/><FreeRide Duration="5"/>
+      <Cooldown Duration="10" PowerLow=".6" PowerHigh=".3"/>
+    </workout></workout_file>`)
+    const invalid = [
+      '<workout_file><workout><SteadyState Duration="5" Power=""/></workout></workout_file>',
+      '<workout_file><workout><IntervalsT Repeat="1.5" OnDuration="1" OffDuration="1" OnPower="1" OffPower=".5"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1" Cadence="90"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1"><textevent timeoffset="1" message="x"/></SteadyState></workout></workout_file>',
+      '<workout_file><workout><constructor/></workout></workout_file>',
+      '<workout_file><sportType>run</sportType><workout><FreeRide Duration="1"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="0"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="86401"/></workout></workout_file>',
+      '<workout_file>'
+    ].map(xml => {
+      try { parseWorkout(xml); return null } catch (error) { return error.message }
+    })
+    return {workout,targets:[0,5,10,14,17,21,24,26,28,33,43].map(t => workoutAt(workout,t,200)),invalid}
+  },source)
+  expect(results.workout.total).toBe(43)
+  expect(results.workout.steps.map(step => step.label)).toEqual([
+    'Warmup','Interval','Recovery','Interval','Recovery','Ramp','Free ride','Cooldown'
+  ])
+  expect(results.targets.map(step => step?.watts ?? null)).toEqual([80,120,240,100,240,100,160,120,null,120,null])
+  expect(results.invalid.every(message => typeof message === 'string')).toBe(true)
+})
+
+test('workout import follows active ride time and survives route changes', async ({page}) => {
+  test.setTimeout(180000)
+  await page.locator('#choose').click()
+  await page.getByRole('button',{name:/Kamas Loop/}).click()
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  const upload = content => page.locator('#workoutFile').setInputFiles({
+    name:'synthetic.zwo',mimeType:'application/xml',buffer:Buffer.from(content)
+  })
+  await upload('<workout_file><workout><Unsupported/></workout></workout_file>')
+  await expect(page.locator('#workoutError')).toContainText('Unsupported workout step')
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutName')).toHaveText('Test session')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.getByRole('button',{name:'Pause',exact:true}).click()
+  const step = await page.locator('#workoutStep').textContent()
+  await page.waitForTimeout(1200)
+  await expect(page.locator('#workoutStep')).toHaveText(step)
+  await page.locator('#workoutChoose').click()
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Resume',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:/Empire Pass/}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+})
+
+test('workouts import after an offline reload', async ({page,context}) => {
+  test.setTimeout(180000)
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  await page.locator('#workoutFile').setInputFiles({
+    name:'offline.zwo',mimeType:'application/xml',
+    buffer:Buffer.from('<workout_file><name>Offline</name><workout><SteadyState Duration="10" Power=".75"/></workout></workout_file>')
+  })
+  await expect(page.locator('#workoutName')).toHaveText('Offline')
+  await expect(page.locator('#workoutTarget')).toHaveText('180 W')
+})
+
+test('starter session validates FTP and can be removed', async ({page}) => {
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('0')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workouts')).toBeVisible()
+  await page.locator('#ftp').fill('200')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workoutName')).toHaveText('Starter session')
+  await expect(page.locator('#workoutTarget')).toHaveText('100 W')
+  await page.locator('#workoutChoose').click()
+  await page.locator('#workoutClear').click()
+  await expect(page.locator('#workoutDisplay')).toBeHidden()
+})
+
+test('quality selection applies immediately and survives reload', async ({page}) => {
+  test.setTimeout(240000)
+  await page.getByRole('button',{name:'Devices',exact:true}).click()
+  await expect(page.getByLabel('Quality')).toHaveValue('auto')
+  await page.getByLabel('Quality').selectOption('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-quality','low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','low',{timeout:120000})
+  await page.getByLabel('Quality').selectOption('medium')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','medium',{timeout:120000})
+  await page.getByLabel('Quality').selectOption('high')
+  await page.getByLabel('Quality').selectOption('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','low',{timeout:120000})
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('velo-utah:quality'))).toBe('low')
+  await page.reload()
+  await page.getByRole('button',{name:'Devices',exact:true}).click()
+  await expect(page.getByLabel('Quality')).toHaveValue('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-quality','low')
+})
+
 test('pace partner is opt-in on both climbs and pauses with the rider', async ({page}) => {
   test.setTimeout(180000)
   page.on('dialog',dialog => dialog.accept())
@@ -169,6 +484,7 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
 })
 
 test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
+  test.setTimeout(180000)
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
   })

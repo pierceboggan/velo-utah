@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {groundSeasonGLSL,snowGLSL} from './seasons.js'
 
 // Wasatch Back ground: a splatted terrain material (6 procedural layers in one texture array) and
 // instanced ground cover (grass, flowers, sagebrush, litter, rocks) placed from sparse ground samples.
@@ -39,7 +40,7 @@ float gV(vec2 x){vec2 i=floor(x),f=x-i,u=f*f*(3.-2.*f);ivec2 p=ivec2(i);
 // Layer weights from slope/canopy/road + world noise; zones() is the JS mirror of ZONES.
 const ZONES = /* glsl */`
 float zJit = gV(xz*.11+vec2(3,7));
-float zGreen = max(smoothstep(.62,.76,gV(xz/70.)*.65+gV(xz/23.+vec2(31,17))*.35),smoothstep(.15,.6,zCan)*.45);
+float zGreen = max(smoothstep(.5,.66,gV(xz/70.)*.65+gV(xz/23.+vec2(31,17))*.35),smoothstep(.1,.45,zCan)*.7);
 float zNeed = smoothstep(.35,.7,zCan+(zJit-.5)*.35);
 float zRock = smoothstep(.16,.26,zSteep+(zJit-.5)*.12);
 float zSh = smoothstep(.48,.66,zRoad+(gV(xz*.6)-.5)*.2);
@@ -53,7 +54,7 @@ const Z = {jit:.5,green:0,need:0,rock:0,sh:0,dirt:0}
 function zones(x,z,steep,can,road) {
   const jit = Z.jit = can > .17 || steep > .09 || road > .04 ? vn(x*.11+3,z*.11+7) : .5
   const g0 = vn(x/70,z/70)
-  Z.green = Math.max(g0 < .41 ? 0 : smooth(.62,.76,g0*.65+vn(x/23+31,z/23+17)*.35),smooth(.15,.6,can)*.45)
+  Z.green = Math.max(g0 < .23 ? 0 : smooth(.5,.66,g0*.65+vn(x/23+31,z/23+17)*.35),smooth(.1,.45,can)*.7)
   Z.need = smooth(.35,.7,can+(jit-.5)*.35)
   Z.rock = smooth(.16,.26,steep+(jit-.5)*.12)
   Z.sh = road > .37 ? smooth(.48,.66,road+(vn(x*.6,z*.6)-.5)*.2) : 0
@@ -201,9 +202,9 @@ const LAYERS = [
   () => grassLayer(11,'#5a4a34','#86704e',
     ['#9a8256','#a88e60','#86704a','#b49a68','#766244','#947c52'],
     ['#bc9e60','#a88a52','#c8aa6c','#967a48','#8a7c4a','#d0b478','#7e6a42']),
-  () => grassLayer(21,'#4a4430','#6a6242',
-    ['#948658','#86804c','#a49460','#787048'],
-    ['#7c7c44','#8a8648','#6e7040','#9a9258','#ac9e62','#66683a','#8e8c4e']),
+  () => grassLayer(21,'#433f2d','#625c40',
+    ['#8a8259','#7a7a4c','#9a8e60','#6b6a44'],
+    ['#6f8040','#7d8c48','#61733a','#8e9655','#a39b60','#56682f','#86904c']),
   () => {
     const A = hex('#7a6248'), B = hex('#a08662'), R = hex('#9a6e4c'), c2 = [0,0,0]
     const pal = ['#8a8378','#a29a8c','#7a7064','#b3a58c','#6e6a62','#9c8a70','#c0b39b'].map(hex)
@@ -349,7 +350,7 @@ void gTri(float L,vec3 p,vec3 dx,vec3 dy,vec3 N,float s,out vec4 a,out vec3 pert
 
 // ---------- terrain material ----------
 
-export function terrainMaterial() {
+export function terrainMaterial(season) {
   const G = ground()
   const white = new T.DataTexture(new Uint8Array([255,255,255,255]),1,1)
   white.needsUpdate = true
@@ -359,17 +360,23 @@ export function terrainMaterial() {
   }
   const material = new T.MeshStandardMaterial({roughness:1,metalness:0})
   material.onBeforeCompile = s => {
-    Object.assign(s.uniforms,u)
+    Object.assign(s.uniforms,u,season)
     s.vertexShader = s.vertexShader
       .replace('#include <common>',`#include <common>
 attribute float road;
 attribute float canopy;
 attribute float cut;
+${snowGLSL}
 varying vec3 gP;
 varying vec3 gN;
 varying float gRoad;
 varying float gCan;
-varying float gCut;`)
+varying float gCut;
+varying float gBank;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+gBank = smoothstep(.08,.44,road)*(1.-smoothstep(.48,.92,road));
+gBank *= snowCover((modelMatrix*vec4(position,1.)).xyz,normal.y);
+transformed.y += seasonSnow.z*gBank;`)
       .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
 gP = (modelMatrix*vec4(transformed,1.)).xyz;
 gN = normalize(mat3(modelMatrix)*objectNormal);
@@ -380,6 +387,8 @@ gCut = cut;`)
       .replace('#include <common>',`#include <common>
 ${NOISE}
 ${TRI}
+${groundSeasonGLSL}
+${snowGLSL}
 uniform sampler2D gTint;
 uniform vec4 gTintR;
 varying vec3 gP;
@@ -387,6 +396,7 @@ varying vec3 gN;
 varying float gRoad;
 varying float gCan;
 varying float gCut;
+varying float gBank;
 const float gS[6] = float[6](${TILE.map(t => t.toFixed(2)).join(',')});`)
       .replace('#include <map_fragment>',`
 vec3 gNw = normalize(gN);
@@ -468,9 +478,11 @@ if (gTintR.w > .5) {
   gCol = mix(gCol,tcol,inside);
 }
 float gPave = smoothstep(.85,.95,zRoad);
-gCol = mix(gCol,vec3(.085),gPave);
-float gRough = mix(gQ.w,.85,gPave);
-vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave);
+float gSnow = max(snowCover(gP,gNw.y),smoothstep(.02,.4,gBank)*smoothstep(0.,.12,seasonSnow.z))*(1.-gPave);
+vec3 gSnowColor = vec3(.83,.88,.92)*(1.-.24*zCan)*(.93+.07*gQ.w);
+gCol = mix(mix(dryGround(gCol),vec3(.085),gPave),gSnowColor,gSnow);
+float gRough = mix(mix(gQ.w,.85,gPave),.9,gSnow);
+vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave)*(1.-.78*gSnow);
 diffuseColor.rgb *= gCol;`)
       .replace('#include <roughnessmap_fragment>','float roughnessFactor = roughness*gRough;')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
@@ -583,7 +595,7 @@ function sage(g,r,c,bloom) {
     g.fillStyle = css(pick(r,pal),lit)
     g.beginPath(); g.ellipse(x,y,2.5+r()*3,4+r()*4,r()*TAU,0,TAU); g.fill()
   }
-  // flowering variant is rubber rabbitbrush: grey-green stems under dense yellow September heads
+  // flowering variant is rubber rabbitbrush: grey-green stems under dense yellow late-summer heads
   if (bloom) for (let i = 0; i < 420; i++) {
     const a = r()*TAU, d = Math.sqrt(r()), x = cx+Math.cos(a)*rx*.85*d, y = cy-ry*(.35+.55*(1-d))+Math.sin(a)*ry*.18
     g.fillStyle = css(hex(pick(r,['#e2b62e','#d6a822','#ecc848','#c89a1e','#f0d25a'])),.85+.3*r())
@@ -632,7 +644,7 @@ function paintAtlas() {
   const r = rng(4242)
   const [A,g] = canvas(AS)
   const DRY = [['#8a7244','#d4b67a'],['#94784a','#c8a86c'],['#7a6a40','#bca064'],['#9a8050','#dcc08a'],['#7a7244','#b4a468']]
-  const GREEN = [['#5a5a2c','#9a9252'],['#646030','#a89c5a'],['#4e5228','#8a8a4a'],['#6a6434','#b4a466'],['#56582c','#9c9656']]
+  const GREEN = [['#3f5026','#7d8c48'],['#4a5a2c','#8e9a55'],['#3a4a24','#6f8040'],['#56602f','#a39b60'],['#455428','#86904c']]
   tuft(g,r,CELL.dry,{n:150,base:.06,spread:.55,min:.55,max:.98,droop:.35,wid:7,pal:DRY})
   tuft(g,r,CELL.dryHeads,{n:110,base:.07,spread:.5,min:.6,max:.98,droop:.3,wid:6,pal:DRY,heads:.35})
   tuft(g,r,CELL.green,{n:170,base:.07,spread:.6,min:.45,max:.9,droop:.45,wid:8,pal:GREEN})
@@ -895,13 +907,19 @@ vIn = cIn.y > 0. ? smoothstep(cIn.x,cIn.y,cD) : 2.;
 transformed.y *= 1.-vOut*cOut.w;`)
 }
 
-function cardMaterial(atlas,time,out,depth=false) {
+function cardMaterial(atlas,time,out,season,depth=false) {
   const u = {cTime:time,cOut:{value:new T.Vector4(...out)},cIn:{value:new T.Vector2(0,0)}}
   const mat = depth
     ? new T.MeshDepthMaterial({map:atlas,alphaTest:.5,depthPacking:T.RGBADepthPacking})
     : new T.MeshStandardMaterial({map:atlas,vertexColors:true,alphaTest:.5,alphaToCoverage:true,side:T.DoubleSide,roughness:.9,metalness:0})
   mat.onBeforeCompile = s => {
-    fadeVertex(s,u,'attribute vec2 aCell;\nattribute float aWind;')
+    fadeVertex(s,{...u,...season},`attribute vec2 aCell;
+attribute float aWind;
+varying float cSnowHide;
+${snowGLSL}`)
+    s.vertexShader = s.vertexShader.replace('vOut = smoothstep',`cSnowHide = 1.-step(
+  snowCover(cB.xyz,1.)*.97,fract(sin(dot(cB.xz,vec2(.127,.419)))*4375.13));
+vOut = smoothstep`)
     s.vertexShader = s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
 vMapUv = aCell+1./${AS}.+uv*(.25-2./${AS}.);`)
@@ -914,10 +932,15 @@ mvPosition.xz += cW*aWind*cSz;
 mvPosition = modelViewMatrix*mvPosition;
 gl_Position = projectionMatrix*mvPosition;`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying float vOut;\nvarying float vIn;')
-      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\n'+DITHER)
+      .replace('#include <common>',`#include <common>
+varying float vOut;
+varying float vIn;
+varying float cSnowHide;
+${groundSeasonGLSL}`)
+      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif (cSnowHide > .5) discard;\n'+DITHER)
     if (depth) return
     s.fragmentShader = s.fragmentShader
+      .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb = dryGround(diffuseColor.rgb);')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 #ifdef DOUBLE_SIDED
 normal *= faceDirection;
@@ -987,7 +1010,7 @@ const BANDS = {
   pebble:{hi:26,out:[14,22,0,0]}
 }
 
-export function cover() {
+export function cover(season) {
   const G = ground(), atlas = paintAtlas(), time = {value:0}
   const group = new T.Group()
   group.name = 'groundcover'
@@ -998,8 +1021,8 @@ export function cover() {
     const b = BANDS[name]
     return {name,geometry,material,lo:b.lo||0,hi:b.hi,cell:!!o.cell,shadow:!!o.shadow,depth:o.depth,mesh:null,bit:o.bit||1}
   }
-  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out),{cell:true,...o})
-  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,true)
+  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out,season),{cell:true,...o})
+  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,season,true)
   const kinds = {
     grass:{lods:[cards('grass',tuftGeo())]},
     sage:{lods:[cards('sage',sageGeo(),{shadow:true,depth:sageDepth})]},
@@ -1014,7 +1037,7 @@ export function cover() {
   const list = Object.values(kinds)
   for (const k of list) Object.assign(k,{cap:0,n:0,M:new Float32Array(0),C:new Float32Array(0),A:new Float32Array(0)})
 
-  let pending = null, seen = false
+  let pending = null, seen = false, building = false
   const cam = new T.Vector3(), last = new T.Vector3(), inv = new T.Matrix4()
   const sync = renderer => {
     if (!pending || pending.frame === renderer.info.render.frame) return
@@ -1085,7 +1108,7 @@ export function cover() {
     sync(renderer)
     time.value = performance.now()/1000
     cam.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv.copy(group.matrixWorld).invert())
-    if (!seen || cam.distanceToSquared(last) > 6) {
+    if (!building && (!seen || cam.distanceToSquared(last) > 6)) {
       seen = true
       last.copy(cam)
       partition(renderer.info.render.frame)
@@ -1126,82 +1149,98 @@ export function cover() {
 
   return {
     group,
-    set(spots) {
-      for (const k of list) k.n = 0
-      const {grass,sage,litter,rock,pebble} = kinds
-      let sx = 0, sy = 0, sz = 0
-      for (let si = 0; si < spots.length; si++) {
-        const p = spots[si], x = p.x, z = p.z
-        sx += x; sy += p.y; sz += z
-        const road = p.road||0
-        if (road > .5) continue
-        reseed(p.seed|0)
-        const ny = Math.max(.2,p.ny), steep = 1-ny, can = p.canopy||0, y0 = p.y, gx = -p.nx/ny, gz = -p.nz/ny
-        zones(x,z,steep,can,road)
-        const open = (1-Z.rock)*(1-Z.sh)*(1-Z.need*.85)
-        const edge = 1-.5*smooth(.05,.45,road)
-        let nG = Math.floor(open*(1-Z.dirt*.7)*3.4+R())
-        // sagebrush: clustered, open dry ground, not on cuts
-        if (steep < .4 && can < .3 && road < .2) {
-          const s0 = vn(x/25+60,z/25+20)
-          if (s0 > .357) {
-            const sz0 = s0*.7+vn(x/6,z/6)*.3
-            if (sz0 > .55 && R() < (sz0-.55)*2.4*open*(1-Z.green*.6)) {
-              const dx = R()-.5, dz = R()-.5, s = .55+R()*.75, b = .85+R()*.3
-              plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3+.4*smooth(.02,.15,road) ? CELL.sageBloom : CELL.sage)
-              nG = Math.min(nG,1)
+    *build(spots) {
+      // Keep the displayed instances intact if preparation is interrupted.
+      const previous = list.map(k => ({n:k.n,M:k.M,C:k.C,A:k.A}))
+      let committed = false
+      building = true
+      try {
+        for (const k of list) {
+          k.n = 0
+          k.M = new Float32Array(k.M.length)
+          k.C = new Float32Array(k.C.length)
+          k.A = new Float32Array(k.A.length)
+        }
+        const {grass,sage,litter,rock,pebble} = kinds
+        let sx = 0, sy = 0, sz = 0
+        for (let si = 0; si < spots.length; si++) {
+          if (si%64===0) yield
+          const p = spots[si], x = p.x, z = p.z
+          sx += x; sy += p.y; sz += z
+          const road = p.road||0
+          if (road > .5) continue
+          reseed(p.seed|0)
+          const ny = Math.max(.2,p.ny), steep = 1-ny, can = p.canopy||0, y0 = p.y, gx = -p.nx/ny, gz = -p.nz/ny
+          zones(x,z,steep,can,road)
+          const open = (1-Z.rock)*(1-Z.sh)*(1-Z.need*.85)
+          const edge = 1-.5*smooth(.05,.45,road)
+          let nG = Math.floor(open*(1-Z.dirt*.7)*3.4+R())
+          // sagebrush: clustered, open dry ground, not on cuts
+          if (steep < .4 && can < .3 && road < .2) {
+            const s0 = vn(x/25+60,z/25+20)
+            if (s0 > .357) {
+              const sz0 = s0*.7+vn(x/6,z/6)*.3
+              if (sz0 > .55 && R() < (sz0-.55)*2.4*open*(1-Z.green*.6)) {
+                const dx = R()-.5, dz = R()-.5, s = .55+R()*.75, b = .85+R()*.3
+                plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3+.4*smooth(.02,.15,road) ? CELL.sageBloom : CELL.sage)
+                nG = Math.min(nG,1)
+              }
             }
           }
-        }
-        const hk = edge*(1-.25*can)
-        for (let i = 0; i < nG; i++) {
-          const dx = R()-.5, dz = R()-.5, green = R() < Z.green, q = R()
-          const cell = green ? (q < .65 ? CELL.green : CELL.mixed) : (q < .45 ? CELL.dry : q < .75 ? CELL.dryHeads : CELL.mixed)
-          const u = R(), hue = fr(u*7.31)-.5, h = (green ? .32+u*.3 : .4+u*.45)*hk, w = h*(1+hue*.4+.2), b = .82+fr(u*3.7)*.32
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.03,z+dz,w,h,fr(q*13.7)*TAU,b*(1+.06*hue),b,b*(1-.12*hue),cell)
-        }
-        if ((Z.rock > .3 || Z.dirt > .5) && R() < .3) {
-          const dx = R()-.5, dz = R()-.5, u = R(), h = .2+u*.2, b = .85+fr(u*5.3)*.3
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*1.3,h,fr(u*11.3)*TAU,b,b,b,CELL.sprig)
-        }
-        // wildflowers in small clusters
-        let flower = -1
-        const fq = R()
-        if (Z.green > .4 && fq < .18 && vn(x*.15+40,z*.15+11) > .62) flower = fq < .04 ? CELL.lupine : CELL.aster
-        else if (Z.green < .5 && fq > .93 && vn(x*.2+3,z*.2+5) > .72) flower = CELL.paintbrush
-        if (flower >= 0 && open > .5 && road < .3) {
-          const dx = R()-.5, dz = R()-.5, u = R(), h = .35+u*.3, b = .9+fr(u*7.7)*.2
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*.9,h,fr(u*17.1)*TAU,b,b,b,flower)
-        }
-        // rocks: power-law sizes, many more on cuts/steep ground
-        const bz = vn(x/18+90,z/18)
-        const pr = .012+Z.rock*.3+smooth(.08,.2,steep)*.08+Z.dirt*.02+Z.sh*.06+(bz > .72 ? .05 : 0)
-        if (R() < pr) {
-          const dx = R()-.5, dz = R()-.5, big = Z.rock+(bz > .72 ? 1 : 0)
-          const s = .12+R()**3*(.5+big*1.1)
-          const tan = R(), b = .78+R()*.35
-          const k = s < .2 ? pebble : rock, f = .75
-          aligned(k,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx*f,p.ny*f+(1-f),p.nz*f,R()*TAU,s*(.8+R()*.5),s*(.7+R()*.7),s*(.8+R()*.5),-.04*s,
-            b*(1+.06*tan),b*(1+.01*tan),b*(1-.08*tan))
-        }
-        if (R() < .12*(Z.dirt+Z.sh+Z.rock)+.01) {
-          const n = 1+(R()*3|0)
-          for (let i = 0; i < n; i++) {
-            const dx = R()-.5, dz = R()-.5, s = .04+R()*.09, u = R(), b = .8+u*.35, tan = fr(u*7.3)
-            aligned(pebble,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(u*13.1)*TAU,s,s*(.6+tan*.5),s*(.8+fr(u*3.1)*.4),0,b*(1+.06*tan),b,b*(1-.08*tan))
+          const hk = edge*(1-.25*can)
+          for (let i = 0; i < nG; i++) {
+            const dx = R()-.5, dz = R()-.5, green = R() < Z.green, q = R()
+            const cell = green ? (q < .65 ? CELL.green : CELL.mixed) : (q < .45 ? CELL.dry : q < .75 ? CELL.dryHeads : CELL.mixed)
+            const u = R(), hue = fr(u*7.31)-.5, h = (green ? .32+u*.3 : .4+u*.45)*hk, w = h*(1+hue*.4+.2), b = .82+fr(u*3.7)*.32
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.03,z+dz,w,h,fr(q*13.7)*TAU,b*(1+.06*hue),b,b*(1-.12*hue),cell)
+          }
+          if ((Z.rock > .3 || Z.dirt > .5) && R() < .3) {
+            const dx = R()-.5, dz = R()-.5, u = R(), h = .2+u*.2, b = .85+fr(u*5.3)*.3
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*1.3,h,fr(u*11.3)*TAU,b,b,b,CELL.sprig)
+          }
+          // wildflowers in small clusters
+          let flower = -1
+          const fq = R()
+          if (Z.green > .4 && fq < .18 && vn(x*.15+40,z*.15+11) > .62) flower = fq < .135 ? CELL.lupine : CELL.aster
+          else if (Z.green < .5 && fq > .93 && vn(x*.2+3,z*.2+5) > .72) flower = CELL.paintbrush
+          if (flower >= 0 && open > .5 && road < .3) {
+            const dx = R()-.5, dz = R()-.5, u = R(), h = .35+u*.3, b = .9+fr(u*7.7)*.2
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*.9,h,fr(u*17.1)*TAU,b,b,b,flower)
+          }
+          // rocks: power-law sizes, many more on cuts/steep ground
+          const bz = vn(x/18+90,z/18)
+          const pr = .012+Z.rock*.3+smooth(.08,.2,steep)*.08+Z.dirt*.02+Z.sh*.06+(bz > .72 ? .05 : 0)
+          if (R() < pr) {
+            const dx = R()-.5, dz = R()-.5, big = Z.rock+(bz > .72 ? 1 : 0)
+            const s = .12+R()**3*(.5+big*1.1)
+            const tan = R(), b = .78+R()*.35
+            const k = s < .2 ? pebble : rock, f = .75
+            aligned(k,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx*f,p.ny*f+(1-f),p.nz*f,R()*TAU,s*(.8+R()*.5),s*(.7+R()*.7),s*(.8+R()*.5),-.04*s,
+              b*(1+.06*tan),b*(1+.01*tan),b*(1-.08*tan))
+          }
+          if (R() < .12*(Z.dirt+Z.sh+Z.rock)+.01) {
+            const n = 1+(R()*3|0)
+            for (let i = 0; i < n; i++) {
+              const dx = R()-.5, dz = R()-.5, s = .04+R()*.09, u = R(), b = .8+u*.35, tan = fr(u*7.3)
+              aligned(pebble,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(u*13.1)*TAU,s,s*(.6+tan*.5),s*(.8+fr(u*3.1)*.4),0,b*(1+.06*tan),b,b*(1-.08*tan))
+            }
+          }
+          // litter under canopy, the odd stick in the open
+          const nL = Math.floor(Z.need*1.2+R()*.9)+(R() < .006 ? 1 : 0)
+          for (let i = 0; i < nL; i++) {
+            const dx = R()-.5, dz = R()-.5, u = R(), s = .5+u*.7, q = R(), b = .8+fr(u*5.9)*.3
+            const cell = Z.need < .2 ? CELL.sticks : q < .5 ? CELL.needles : q < .72 ? CELL.sticks : q < .88 ? CELL.cones : CELL.leaves
+            aligned(litter,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(q*17.3)*TAU,s,1,s,.015,b,b,b,cell)
           }
         }
-        // litter under canopy, the odd stick in the open
-        const nL = Math.floor(Z.need*1.2+R()*.9)+(R() < .006 ? 1 : 0)
-        for (let i = 0; i < nL; i++) {
-          const dx = R()-.5, dz = R()-.5, u = R(), s = .5+u*.7, q = R(), b = .8+fr(u*5.9)*.3
-          const cell = Z.need < .2 ? CELL.sticks : q < .5 ? CELL.needles : q < .72 ? CELL.sticks : q < .88 ? CELL.cones : CELL.leaves
-          aligned(litter,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(q*17.3)*TAU,s,1,s,.015,b,b,b,cell)
-        }
+        for (const k of list) meshes(k)
+        if (!seen && spots.length) cam.set(sx/spots.length,sy/spots.length,sz/spots.length)
+        partition(-1)
+        committed = true
+      } finally {
+        if (!committed) list.forEach((k,i) => Object.assign(k,previous[i]))
+        building = false
       }
-      for (const k of list) meshes(k)
-      if (!seen && spots.length) cam.set(sx/spots.length,sy/spots.length,sz/spots.length)
-      partition(-1)
     },
     dispose() {
       group.removeFromParent()

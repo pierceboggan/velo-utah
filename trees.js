@@ -10,7 +10,6 @@ const R = {
   aspenBark:[0,1024,512,1024], conBark:[512,1024,256,1024], oakBark:[768,1024,256,1024],
   aspenMass:[1024,1024,512,512], oakMass:[1536,1024,512,512], conMass:[1024,1536,1024,512]
 }
-const LOD = [38,46]
 const TAU = Math.PI*2
 const V = (x=0,y=0,z=0) => new T.Vector3(x,y,z)
 const UP = V(0,1,0)
@@ -218,12 +217,10 @@ function leafCluster(g,r,[x0,y0,w,h],o) {
   g.restore()
 }
 
-// September leaves: aspen is painted gold so per-grove tints can pull it back toward lime or green;
-// Gambel oak and maple scrub is painted in rust, orange and red.
 const ASPEN = {shape:'aspen',width:.42,stalk:.7,twig:'#6b6452',under:.16,shine:.3,
-  colors:['#dcb83c','#e4c64a','#cfa834','#e8d058','#d4b040','#c99e30'],pale:['#e2d59a','#d6c98a','#ebdfa8']}
+  colors:['#5d8a35','#6a983c','#527d2f','#759f45','#47722b','#6b9236'],pale:['#a3b787','#b2c495','#93a877']}
 const OAK = {shape:'oak',width:.3,stalk:.15,twig:'#4f4538',under:.1,shine:.25,
-  colors:['#b8452a','#c95f2a','#a83a26','#d07a30','#9a4a2a','#c88a3a','#8a5a2c'],pale:['#c98a6a','#d0a070']}
+  colors:['#4a6b2b','#3e5d25','#567630','#5f7e36','#36521f','#64792f'],pale:['#7e9064','#8a9a6e']}
 
 function paintBark(g,r) {
   // quaking aspen: chalky green-white with lenticels and black eye-shaped branch scars
@@ -340,7 +337,7 @@ function paintAtlas() {
   const B = document.createElement('canvas')
   B.width = B.height = S
   const b = B.getContext('2d',{willReadFrequently:true})
-  b.fillStyle = '#3a3826'
+  b.fillStyle = '#2c4128'
   b.fillRect(0,0,S,S)
   for (const f of ['blur(16px)','blur(6px)','blur(2px)']) { b.filter = f; b.drawImage(A,0,0); b.drawImage(A,0,0) }
   b.filter = 'none'
@@ -369,7 +366,7 @@ function builder() {
   const p = [], n = [], u = [], c = [], a = [], ix = []
   return {
     get count() { return p.length/3 },
-    vert(v,nn,uv,ao,aux) { p.push(v.x,v.y,v.z); n.push(nn.x,nn.y,nn.z); u.push(...uv); c.push(ao,ao,ao); a.push(...aux) },
+    vert(v,nn,uv,ao,aux,leafSeed=0) { p.push(v.x,v.y,v.z); n.push(nn.x,nn.y,nn.z); u.push(...uv); c.push(ao,ao,ao); a.push(...aux,leafSeed) },
     tri(i,j,k) { ix.push(i,j,k) },
     build() {
       const g = new T.BufferGeometry()
@@ -377,7 +374,7 @@ function builder() {
       g.setAttribute('normal',new T.Float32BufferAttribute(n,3))
       g.setAttribute('uv',new T.Float32BufferAttribute(u,2))
       g.setAttribute('color',new T.Float32BufferAttribute(c,3))
-      g.setAttribute('aux',new T.Float32BufferAttribute(a,3))
+      g.setAttribute('aux',new T.Float32BufferAttribute(a,4))
       g.setIndex(ix)
       g.computeBoundingSphere()
       return g
@@ -387,11 +384,12 @@ function builder() {
 
 function card(m,o,du,dv,len,wid,key,segs,bend,shade) {
   const b = m.count
+  const leafSeed = rng(b+1)()
   for (let i = 0; i <= segs; i++) for (let j = 0; j < 2; j++) {
     const s = i/segs, v = o.clone().addScaledVector(du,len*s).addScaledVector(dv,wid*(j-.5))
     if (bend) v.add(bend(s))
     const [nn,ao,aux] = shade(v)
-    m.vert(v,nn,uvr(key,s,j),ao,aux)
+    m.vert(v,nn,uvr(key,s,j),ao,aux,leafSeed)
   }
   for (let i = 0; i < segs; i++) { const k = b+i*2; m.tri(k,k+1,k+3); m.tri(k,k+3,k+2) }
 }
@@ -513,7 +511,7 @@ function aspen(far) {
   pts.seg = 1.75
   const sway = v => [0,.15*Math.pow(clamp(v.y/H),2),0]
   tube(m,pts,rad,far ? 4 : 9,'aspenBark',v => [(.62+.38*smooth(0,1.5,v.y))*(v.y > H*.45 ? .75 : 1),sway(v)])
-  if (!far) for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 9; i += far ? 3 : 1) {
     const y = H*(.42+.45*i/9+r()*.04), az = r()*TAU, el = .55+r()*.5, len = Rc*(.5+r()*.5)*(1.1-.4*i/9)
     const o = V(0,y,0).add(bend(y)), d = V(Math.cos(az)*Math.cos(el),Math.sin(el),Math.sin(az)*Math.cos(el))
     const mid = o.clone().addScaledVector(d,len*.5).add(V(0,len*.06,0)), end = o.clone().addScaledVector(d,len)
@@ -565,19 +563,31 @@ function snag(far) {
 
 // ---------- material ----------
 
-function treeShader(s) {
+function treeShader(s,depth=false) {
   Object.assign(s.uniforms,this.userData.u)
   s.vertexShader = s.vertexShader
     .replace('#include <common>',`#include <common>
-attribute vec3 aux;
+attribute vec4 aux;
 uniform float tTime;
 uniform vec2 tLod;
+uniform float tKind;
+uniform vec2 seasonLeaves;
 varying float vFade;
-varying float vLeaf;`)
+varying float vLeaf;
+varying float vLeafDrop;
+varying float vGrove;`)
     .replace('#include <begin_vertex>',`#include <begin_vertex>
 vec4 tBase = modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.);
 vFade = smoothstep(tLod.x,tLod.y,distance(tBase.xyz,cameraPosition));
 vLeaf = aux.x;
+vLeafDrop = 0.;
+vGrove = 0.;
+if (tKind > .5 && aux.x > .5) {
+  float tKeep = tKind < 1.5 ? seasonLeaves.x : seasonLeaves.y;
+  vLeafDrop = step(tKeep,fract(aux.w+dot(tBase.xz,vec2(.278,.141))));
+  vec2 tCell = floor((tBase.xz+4.*sin(tBase.zx*.09))/44.);
+  vGrove = fract(sin(dot(mod(tCell,289.),vec2(12.9898,78.233)))*4375.13);
+}
 float tPh = dot(tBase.xz,vec2(.071,.053));
 transformed.xz += aux.y*vec2(sin(tTime*.83+tPh)+.4*sin(tTime*2.1+tPh*1.9),cos(tTime*.71+tPh*1.3)+.4*sin(tTime*1.7+tPh*.7));
 transformed += aux.z*sin(tTime*11.+dot(position,vec3(7.1,5.3,6.7)))*normalize(normal+vec3(.3,0.,.2));`)
@@ -589,11 +599,34 @@ vColor.rgb = color.rgb*mix(vec3(1.),instanceColor.rgb,aux.x);
     .replace('#include <common>',`#include <common>
 uniform float tFar;
 uniform float tTrans;
+uniform float tKind;
+uniform vec2 seasonColor;
 varying float vFade;
-varying float vLeaf;`)
+varying float vLeaf;
+varying float vLeafDrop;
+varying float vGrove;`)
     .replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+if (vLeafDrop > .5) discard;
+${depth ? '' : `
 float tN = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-if (tFar > .5 ? tN >= vFade : tN < vFade) discard;`)
+if (tFar > .5 ? tN >= vFade : tN < vFade) discard;`}`)
+  if (depth) return
+  s.fragmentShader = s.fragmentShader
+    .replace('#include <color_fragment>',`#include <color_fragment>
+if (vLeaf > .5 && tKind > .5) {
+  bool aspen = tKind < 1.5;
+  float change = aspen ? seasonColor.x : seasonColor.y;
+  float fallAmount = smoothstep(0.,1.,change*1.65-vGrove*.65);
+  // Aspen clones turn as a patchwork from lime through yellow-green to deep gold; a few hold green at peak.
+  if (aspen && fract(vGrove*7.13) < .1) fallAmount *= .4;
+  vec3 fall = aspen
+    ? (vGrove < .35
+      ? mix(vec3(.62,.84,.16),vec3(.86,.86,.12),vGrove/.35)
+      : mix(vec3(1.,.76,.10),vec3(1.,.55,.035),(vGrove-.35)/.65))
+    : mix(vec3(.91,.34,.062),vec3(.69,.085,.044),vGrove);
+  float leafLight = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+  diffuseColor.rgb = mix(diffuseColor.rgb,fall*min(leafLight*2.35,.90),fallAmount);
+}`)
     .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 #ifdef DOUBLE_SIDED
 normal *= faceDirection;
@@ -623,31 +656,31 @@ const KINDS = [
 ]
 const SNAG = 3
 
-// Aspen clones share one leaf color, so slopes read as a patchwork of groves from lime to gold.
-const GROVES = [[.5,1,1.05],[.62,1.12,1.15],[.8,1.1,1.1],[1,1.02,.95],[1.06,.94,.8],[1.1,.84,.6],[.2,.58,.9]]
-const groveTint = (x,z) => {
-  const c = rng(Math.floor((x+18*Math.sin(z/41))/52)*7919^Math.floor((z+18*Math.sin(x/37))/52)*104729)
-  c()
-  const v = c()
-  return GROVES[v < .05 ? 6 : Math.min(5,(v-.05)/.95*6|0)]
-}
 // Standing dead conifers thicken from the Empire Pass climb to the summit.
 const deadShare = y => .025+.05*smooth(2380,2650,y)
 
-export function forest() {
+export function forest(initialLod,season) {
+  let lod = [...initialLod]
   const atlas = paintAtlas()
   const group = new T.Group()
   group.name = 'forest'
   const time = {value:0}
   const cam = V(), last = V(), inv = new T.Matrix4()
   let seen = false, pending = null
-  const kinds = KINDS.map(spec => {
+  const kinds = KINDS.map((spec,kind) => {
     const lods = [0,1].map(far => {
       const material = new T.MeshStandardMaterial({map:atlas,color:spec.color,vertexColors:true,alphaTest:.5,
         alphaToCoverage:true,side:T.DoubleSide,roughness:.88,metalness:0})
-      material.userData.u = {tTime:time,tLod:{value:new T.Vector2(...LOD)},tFar:{value:far},tTrans:{value:spec.trans}}
-      material.onBeforeCompile = treeShader
-      return {geometry:spec.make(!!far),material,mesh:null}
+      material.userData.u = {...season,tTime:time,tLod:{value:new T.Vector2(...lod)},tFar:{value:far},
+        tTrans:{value:spec.trans},tKind:{value:kind}}
+      material.onBeforeCompile = shader => treeShader.call(material,shader)
+      const depth = !far && kind ? new T.MeshDepthMaterial({map:atlas,alphaTest:.5,
+        side:T.DoubleSide,depthPacking:T.RGBADepthPacking}) : undefined
+      if (depth) {
+        depth.userData.u = material.userData.u
+        depth.onBeforeCompile = shader => treeShader.call(depth,shader,true)
+      }
+      return {geometry:spec.make(!!far),material,depth,mesh:null}
     })
     return {spec,lods,cap:0,n:0,mat:null,col:null,pos:null}
   })
@@ -670,6 +703,7 @@ export function forest() {
       mesh.count = 0
       mesh.frustumCulled = false
       mesh.castShadow = !far
+      if (l.depth) mesh.customDepthMaterial = l.depth
       mesh.receiveShadow = true
       mesh.onBeforeShadow = sync
       mesh.onBeforeRender = sync
@@ -677,7 +711,7 @@ export function forest() {
     })
   }
   const partition = frame => {
-    const near2 = LOD[1]**2, far2 = LOD[0]**2, counts = []
+    const near2 = lod[1]**2, far2 = lod[0]**2, counts = []
     for (const k of kinds) {
       const [a,b] = k.lods.map(l => l.mesh), am = a.instanceMatrix.array, bm = b.instanceMatrix.array
       const ac = a.instanceColor.array, bc = b.instanceColor.array
@@ -733,15 +767,13 @@ export function forest() {
       return o
     },
     (r,t,o) => {
-      const g = groveTint(t.x,t.z), b = .9+.2*r(), j = (r()-.5)*.08
-      o[0] = b*g[0]*(1+j); o[1] = b*g[1]; o[2] = b*g[2]*(1-j)
+      const c = rng(Math.floor(t.x/38)*7919^Math.floor(t.z/38)*104729), y = c()-.5, b = .88+.22*c()+.12*r()
+      o[0] = b*(1+.16*y); o[1] = b*(1+.03*y); o[2] = b*(1-.2*y)
       return o
     },
     (r,t,o) => {
-      const b = .8+r()*.35, q = r()
-      // Maple turns scarlet, most oak runs orange to rust, a few clumps are still olive.
-      const c = q < .2 ? [1.15,.55,.7] : q < .55 ? [1,1,1] : q < .8 ? [.82,.78,.72] : q < .92 ? [1.05,.72,.6] : [.3,1.1,1.6]
-      o[0] = b*c[0]; o[1] = b*c[1]; o[2] = b*c[2]
+      const b = .8+r()*.35, maple = r() < .2
+      o[0] = b*(maple ? 1.12 : 1); o[1] = b*(maple ? 1.08 : 1); o[2] = b*(maple ? .8 : .95)
       return o
     },
     (r,t,o) => {
@@ -757,6 +789,11 @@ export function forest() {
   }
   return {
     group,
+    setLod(value) {
+      lod = [...value]
+      for (const k of kinds) for (const l of k.lods) l.material.userData.u.tLod.value.set(...lod)
+      seen = false
+    },
     set(list) {
       const counts = KINDS.map(() => 0)
       for (const t of list) counts[kindOf(t)]++
@@ -776,7 +813,9 @@ export function forest() {
     },
     dispose() {
       group.removeFromParent()
-      for (const k of kinds) for (const l of k.lods) { l.mesh?.dispose(); l.geometry.dispose(); l.material.dispose() }
+      for (const k of kinds) for (const l of k.lods) {
+        l.mesh?.dispose(); l.geometry.dispose(); l.material.dispose(); l.depth?.dispose()
+      }
       hook.geometry.dispose()
       hook.material.dispose()
       atlas.dispose()

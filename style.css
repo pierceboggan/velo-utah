@@ -31,6 +31,11 @@ strong { font-size:22px }
 .stats .manual { display:grid; gap:10px; margin:16px 0 0; padding-top:14px; border-top:1px solid #ffffff26 }
 .manual input { width:100%; margin:0; cursor:pointer }
 .map { width:268px; right:24px }
+.workout { top:90px; left:50%; transform:translateX(-50%); width:220px; padding:12px; text-align:center }
+.workout button { width:100%; padding:8px }
+#workoutDisplay { padding-top:10px }
+#workoutName { overflow-wrap:anywhere; margin-bottom:6px }
+#workoutTarget { display:block; margin-bottom:4px }
 #choose { background:transparent; padding:0; width:100%; font-size:19px; text-align:left }
 #name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font-weight:bold; text-transform:uppercase }
@@ -41,7 +46,7 @@ small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font
 #pastGap { color:#e4b7ff }
 #alt { margin-left:auto }
 footer { bottom:24px; left:50%; transform:translateX(-50%); width:min(780px,94vw); overflow:hidden }
-.metrics { padding:16px 24px 8px }
+.metrics { padding:16px 24px 8px; flex-wrap:wrap; gap:12px }
 .metrics small { margin-bottom:4px }
 .ride-actions { display:flex; justify-content:flex-end; gap:8px; padding:0 24px 8px; flex-wrap:wrap }
 .ride-actions button { padding:7px 10px; font-size:12px }
@@ -58,7 +63,10 @@ a { color:white }
 input[type=number] { width:88px; padding:10px; border:0; border-radius:8px; background:#28465b }
 #notice { position:fixed; top:22px; left:50%; transform:translateX(-50%); max-width:50vw; padding:12px; border-radius:10px }
 [role=alert],#notice { color:#ffbe9e }
-#list button { width:100%; justify-content:space-between; margin-bottom:10px }
+#list button { width:100%; align-items:flex-start; flex-direction:column; text-align:left; margin-bottom:10px }
+.route-preview { font-size:12px; font-weight:normal; line-height:1.5; color:var(--muted) }
+#routePreview { margin-top:10px }
+button:focus-visible { outline:2px solid white; outline-offset:3px }
 .import { display:grid; gap:10px; margin-top:24px }
 [hidden] { display:none!important }
 @media (max-height:650px),(max-width:900px) {
@@ -66,11 +74,15 @@ input[type=number] { width:88px; padding:10px; border:0; border-radius:8px; back
   aside { top:66px; padding:12px }
   .stats { width:190px; left:12px }
   .map { width:212px; right:12px }
+  .workout { top:66px; width:180px }
   .power b { font-size:34px }
   .stats>div { margin-bottom:5px }
   footer { bottom:10px }
   .metrics { padding:10px 14px }
   #profile { height:30px }
+}
+@media (max-width:620px) {
+  .workout { top:auto; bottom:135px; left:12px; transform:none; width:190px }
 }
 #credits { position:fixed; left:8px; bottom:4px; font-size:10px; color:#fff; text-shadow:0 1px 2px #000a; pointer-events:none; z-index:1 }
 #mapsKey { width:12em }

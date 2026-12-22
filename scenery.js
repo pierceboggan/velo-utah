@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {groundSeasonGLSL,snowGLSL} from './seasons.js'
 import buildings from './buildings.json' with {type:'json'}
 import {distantIndices, gridSize, sceneryRadius, tileBounds, tileElevation, tileNormals, tileSize} from './scenery-grid.js'
 import {
@@ -61,24 +62,30 @@ function buildingMesh(tile,heights,texture) {
   return new T.Mesh(geometry,new T.MeshBasicMaterial({map:texture,vertexColors:true,side:T.DoubleSide,fog:false}))
 }
 
-function terrainMaterial(texture,light) {
+function terrainMaterial(texture,light,season) {
   const material = new T.MeshBasicMaterial({map:texture,fog:false})
   material.userData.cacheKey = 'terrain-light'
   material.onBeforeCompile = shader => {
-    shader.uniforms.terrainLight = light
+    Object.assign(shader.uniforms,season,{terrainLight:light})
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;')
-      .replace('#include <begin_vertex>','#include <begin_vertex>\nterrainNormal = normal;')
+      .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;\nvarying vec3 terrainPosition;')
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        terrainNormal = normal;
+        terrainPosition = (modelMatrix*vec4(transformed,1.)).xyz;`)
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;\nuniform vec3 terrainLight;')
+      .replace('#include <common>',`#include <common>
+        varying vec3 terrainNormal;
+        varying vec3 terrainPosition;
+        uniform vec3 terrainLight;
+        ${groundSeasonGLSL}
+        ${snowGLSL}`)
       .replace('#include <map_fragment>',`#include <map_fragment>
-        float slopeLight = dot(normalize(terrainNormal),terrainLight)-terrainLight.y;
-        diffuseColor.rgb *= 1.0+clamp(slopeLight*.40,-.26,.24);
-        // Summer aerial photos regraded to September: sunlit green meadow cures to ochre and olive,
-        // while dark conifer stands keep their color.
-        float seasonL = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
-        float seasonG = smoothstep(0.,.035,diffuseColor.g-max(diffuseColor.r,diffuseColor.b))*smoothstep(.03,.08,seasonL);
-        diffuseColor.rgb = mix(diffuseColor.rgb,seasonL*vec3(1.3,1.,.55),seasonG*.7);`)
+        vec3 surfaceNormal = normalize(terrainNormal);
+        float slopeLight = dot(surfaceNormal,terrainLight)-terrainLight.y;
+        float cover = snowCover(terrainPosition,surfaceNormal.y);
+        float shade = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+        diffuseColor.rgb = mix(dryGround(diffuseColor.rgb),vec3(.67,.75,.83)*(.75+.25*smoothstep(.03,.25,shade)),cover);
+        diffuseColor.rgb *= 1.0+clamp(slopeLight*.40,-.26,.24);`)
   }
   return material
 }
@@ -125,7 +132,7 @@ function landscapeFade(material,tile,center,terrain=false) {
   }
 }
 
-async function loadTile(tile,signal,light,center) {
+async function loadTile(tile,signal,light,center,season) {
   const response = await fetch(tile.url,{signal})
   if (!response.ok) throw Error(`HTTP ${response.status}`)
   const data = await response.arrayBuffer()
@@ -161,7 +168,7 @@ async function loadTile(tile,signal,light,center) {
   distant.setAttribute('normal',geometry.attributes.normal)
   distant.setIndex(tile.outer ? horizonTriangles : distantTriangles)
   if (tile.outer) geometry.setIndex(landscapeTriangles)
-  const mesh = new T.Mesh(geometry,terrainMaterial(texture,light))
+  const mesh = new T.Mesh(geometry,terrainMaterial(texture,light,season))
   // The coarse mesh fills the fine mesh's screen-space gaps, even where their slopes differ.
   mesh.material.stencilWrite = true
   mesh.material.stencilRef = 1
@@ -182,7 +189,7 @@ async function loadTile(tile,signal,light,center) {
   return {mesh,heights,mask,geometry,distant}
 }
 
-export function scenery(scene,invalidate) {
+export function scenery(scene,invalidate,season) {
   const group = new T.Group()
   const light = {value:new T.Vector3(0,1,0)}
   const center = {value:new T.Vector2()}
@@ -257,7 +264,7 @@ export function scenery(scene,invalidate) {
     const controller = new AbortController()
     tile.controller = controller
     try {
-      const result = await loadTile(tile,controller.signal,light,center)
+      const result = await loadTile(tile,controller.signal,light,center,season)
       if (!result) return
       Object.assign(tile,result)
       selectGeometry(tile)
