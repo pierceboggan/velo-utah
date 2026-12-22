@@ -5,6 +5,7 @@ import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
 import {qualitySelection} from './quality.js'
+import {seasonKey,seasonSelection,seasons,weatherKey} from './seasons.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
@@ -377,6 +378,11 @@ $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
 for (const {name,label} of presets) $('lighting').add(new Option(label,name))
 $('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
 $('lighting').onchange = () => draw.lighting($('lighting').value)
+for (const {name,label} of seasons) $('season').add(new Option(label,name))
+$('season').value = seasonSelection(localStorage.getItem(seasonKey))
+$('season').onchange = () => draw.season($('season').value)
+$('weather').checked = localStorage.getItem(weatherKey)==='true'
+$('weather').onchange = () => draw.weather($('weather').checked)
 $('quality').value = qualitySelection(localStorage.getItem('velo-utah:quality'))
 $('quality').onchange = () => draw.quality($('quality').value)
 $('mapsKey').value = googleKey()

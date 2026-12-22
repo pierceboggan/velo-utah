@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {groundSeasonGLSL,snowGLSL} from './seasons.js'
 
 // Wasatch Back ground: a splatted terrain material (6 procedural layers in one texture array) and
 // instanced ground cover (grass, flowers, sagebrush, litter, rocks) placed from sparse ground samples.
@@ -349,7 +350,7 @@ void gTri(float L,vec3 p,vec3 dx,vec3 dy,vec3 N,float s,out vec4 a,out vec3 pert
 
 // ---------- terrain material ----------
 
-export function terrainMaterial() {
+export function terrainMaterial(season) {
   const G = ground()
   const white = new T.DataTexture(new Uint8Array([255,255,255,255]),1,1)
   white.needsUpdate = true
@@ -359,17 +360,23 @@ export function terrainMaterial() {
   }
   const material = new T.MeshStandardMaterial({roughness:1,metalness:0})
   material.onBeforeCompile = s => {
-    Object.assign(s.uniforms,u)
+    Object.assign(s.uniforms,u,season)
     s.vertexShader = s.vertexShader
       .replace('#include <common>',`#include <common>
 attribute float road;
 attribute float canopy;
 attribute float cut;
+${snowGLSL}
 varying vec3 gP;
 varying vec3 gN;
 varying float gRoad;
 varying float gCan;
-varying float gCut;`)
+varying float gCut;
+varying float gBank;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+gBank = smoothstep(.08,.44,road)*(1.-smoothstep(.48,.92,road));
+gBank *= snowCover((modelMatrix*vec4(position,1.)).xyz,normal.y);
+transformed.y += seasonSnow.z*gBank;`)
       .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
 gP = (modelMatrix*vec4(transformed,1.)).xyz;
 gN = normalize(mat3(modelMatrix)*objectNormal);
@@ -380,6 +387,8 @@ gCut = cut;`)
       .replace('#include <common>',`#include <common>
 ${NOISE}
 ${TRI}
+${groundSeasonGLSL}
+${snowGLSL}
 uniform sampler2D gTint;
 uniform vec4 gTintR;
 varying vec3 gP;
@@ -387,6 +396,7 @@ varying vec3 gN;
 varying float gRoad;
 varying float gCan;
 varying float gCut;
+varying float gBank;
 const float gS[6] = float[6](${TILE.map(t => t.toFixed(2)).join(',')});`)
       .replace('#include <map_fragment>',`
 vec3 gNw = normalize(gN);
@@ -465,9 +475,11 @@ if (gTintR.w > .5) {
   gCol = mix(gCol,tcol,inside);
 }
 float gPave = smoothstep(.85,.95,zRoad);
-gCol = mix(gCol,vec3(.085),gPave);
-float gRough = mix(gQ.w,.85,gPave);
-vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave);
+float gSnow = max(snowCover(gP,gNw.y),smoothstep(.02,.4,gBank)*smoothstep(0.,.12,seasonSnow.z))*(1.-gPave);
+vec3 gSnowColor = vec3(.83,.88,.92)*(1.-.24*zCan)*(.93+.07*gQ.w);
+gCol = mix(mix(dryGround(gCol),vec3(.085),gPave),gSnowColor,gSnow);
+float gRough = mix(mix(gQ.w,.85,gPave),.9,gSnow);
+vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave)*(1.-.78*gSnow);
 diffuseColor.rgb *= gCol;`)
       .replace('#include <roughnessmap_fragment>','float roughnessFactor = roughness*gRough;')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
@@ -893,13 +905,19 @@ vIn = cIn.y > 0. ? smoothstep(cIn.x,cIn.y,cD) : 2.;
 transformed.y *= 1.-vOut*cOut.w;`)
 }
 
-function cardMaterial(atlas,time,out,depth=false) {
+function cardMaterial(atlas,time,out,season,depth=false) {
   const u = {cTime:time,cOut:{value:new T.Vector4(...out)},cIn:{value:new T.Vector2(0,0)}}
   const mat = depth
     ? new T.MeshDepthMaterial({map:atlas,alphaTest:.5,depthPacking:T.RGBADepthPacking})
     : new T.MeshStandardMaterial({map:atlas,vertexColors:true,alphaTest:.5,alphaToCoverage:true,side:T.DoubleSide,roughness:.9,metalness:0})
   mat.onBeforeCompile = s => {
-    fadeVertex(s,u,'attribute vec2 aCell;\nattribute float aWind;')
+    fadeVertex(s,{...u,...season},`attribute vec2 aCell;
+attribute float aWind;
+varying float cSnowHide;
+${snowGLSL}`)
+    s.vertexShader = s.vertexShader.replace('vOut = smoothstep',`cSnowHide = 1.-step(
+  snowCover(cB.xyz,1.)*.97,fract(sin(dot(cB.xz,vec2(.127,.419)))*4375.13));
+vOut = smoothstep`)
     s.vertexShader = s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
 vMapUv = aCell+1./${AS}.+uv*(.25-2./${AS}.);`)
@@ -912,10 +930,15 @@ mvPosition.xz += cW*aWind*cSz;
 mvPosition = modelViewMatrix*mvPosition;
 gl_Position = projectionMatrix*mvPosition;`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying float vOut;\nvarying float vIn;')
-      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\n'+DITHER)
+      .replace('#include <common>',`#include <common>
+varying float vOut;
+varying float vIn;
+varying float cSnowHide;
+${groundSeasonGLSL}`)
+      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif (cSnowHide > .5) discard;\n'+DITHER)
     if (depth) return
     s.fragmentShader = s.fragmentShader
+      .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb = dryGround(diffuseColor.rgb);')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 #ifdef DOUBLE_SIDED
 normal *= faceDirection;
@@ -985,7 +1008,7 @@ const BANDS = {
   pebble:{hi:26,out:[14,22,0,0]}
 }
 
-export function cover() {
+export function cover(season) {
   const G = ground(), atlas = paintAtlas(), time = {value:0}
   const group = new T.Group()
   group.name = 'groundcover'
@@ -996,8 +1019,8 @@ export function cover() {
     const b = BANDS[name]
     return {name,geometry,material,lo:b.lo||0,hi:b.hi,cell:!!o.cell,shadow:!!o.shadow,depth:o.depth,mesh:null,bit:o.bit||1}
   }
-  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out),{cell:true,...o})
-  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,true)
+  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out,season),{cell:true,...o})
+  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,season,true)
   const kinds = {
     grass:{lods:[cards('grass',tuftGeo())]},
     sage:{lods:[cards('sage',sageGeo(),{shadow:true,depth:sageDepth})]},
