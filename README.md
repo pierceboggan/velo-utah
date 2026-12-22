@@ -150,6 +150,10 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+Choose a quality level in **Devices**. Auto adjusts the level during a ride using
+recent frame times. Low, Medium and High stay fixed until you change them; the
+selection is saved in this browser.
+
 An unfinished ride is saved locally during the ride and when paused. After a
 reload it opens paused at the saved position; choose **Resume** to continue.
 Changing routes or selecting **Discard ride** removes the unfinished ride.

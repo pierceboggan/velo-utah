@@ -342,6 +342,18 @@ export function atmosphere(renderer, scene) {
     place()
   }
 
+  const quality = ({shadowSize,samples}) => {
+    if (sun.shadow.mapSize.x !== shadowSize) {
+      sun.shadow.mapSize.set(shadowSize,shadowSize)
+      sun.shadow.needsUpdate = true
+    }
+    const supportedSamples = Math.min(samples,renderer.capabilities.maxSamples)
+    if (target.samples !== supportedSamples) {
+      target.samples = supportedSamples
+      target.dispose()
+    }
+  }
+
   let w = 0, h = 0
   const resize = () => {
     const W = renderer.domElement.width, H = renderer.domElement.height
@@ -386,5 +398,5 @@ export function atmosphere(renderer, scene) {
   }
 
   set('golden')
-  return {set,follow,render,sun,dispose,get preset() { return preset }}
+  return {set,follow,render,quality,sun,dispose,get preset() { return preset }}
 }

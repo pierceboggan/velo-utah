@@ -3,6 +3,7 @@ import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
+import {qualitySelection} from './quality.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
@@ -16,7 +17,7 @@ const feet = m => Math.round(m/.3048).toLocaleString('en-US')
 const miles = m => (m/1609.344).toFixed(2)
 function createWorld() {
   try {
-    return world($('scene'))
+    return world($('scene'),message)
   } catch (error) {
     message('Unable to start 3D. Enable hardware acceleration and WebGL 2, then reload.')
     throw error
@@ -360,6 +361,8 @@ $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
 for (const {name,label} of presets) $('lighting').add(new Option(label,name))
 $('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
 $('lighting').onchange = () => draw.lighting($('lighting').value)
+$('quality').value = qualitySelection(localStorage.getItem('velo-utah:quality'))
+$('quality').onchange = () => draw.quality($('quality').value)
 $('mapsKey').value = googleKey()
 $('mapsKey').onchange = () => {
   saveGoogleKey($('mapsKey').value.trim())
