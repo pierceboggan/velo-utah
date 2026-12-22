@@ -93,13 +93,12 @@ test('the outer LODs preserve every perimeter edge and cover the full tile', () 
 })
 
 test('packed detail samples read in raster order and reject a truncated tile', () => {
-  const bytes = new Uint8Array(landscapeHeader+3)
-  bytes.set([255,216,255],landscapeHeader)
+  const bytes = new Uint8Array(landscapeHeader+1)
   bytes[landscapeGrid**2*2] = 0b00100100
   const {mask} = decodeLandscape(bytes.buffer)
   assert.equal(detailAt(mask,0,0),0)
   assert.equal(detailAt(mask,1/detailGrid,0),1)
   assert.equal(detailAt(mask,2/detailGrid,0),2)
   assert.equal(detailAt(mask,1,1),0)
-  assert.throws(() => decodeLandscape(bytes.slice(0,-3).buffer),/Incomplete landscape/)
+  assert.throws(() => decodeLandscape(bytes.slice(0,-1).buffer),/Incomplete landscape/)
 })

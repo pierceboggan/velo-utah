@@ -1,8 +1,24 @@
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,readdirSync} from 'node:fs'
 import {test} from 'node:test'
+import {KHR_DF_TRANSFER_SRGB, read} from 'three/addons/libs/ktx-parse.module.js'
+import {landscapeHeader} from './landscape-grid.js'
 import {routes} from './ride.js'
 import {gridSize, tileBounds, tileElevation, tileKey, tileNormals, tileSize} from './scenery-grid.js'
+
+test('bundled inner and outer aerial photos have complete sRGB mip chains', () => {
+  for (const [layer,offset] of [['scenery',2*gridSize**2],['landscape',landscapeHeader]]) {
+    const directory = new URL(`./${layer}/`,import.meta.url)
+    for (const name of readdirSync(directory).filter(name => name.endsWith('.bin'))) {
+      const tile = `${layer}/${name}`
+      const photo = read(readFileSync(new URL(name,directory)).subarray(offset))
+      assert.deepEqual([photo.pixelWidth,photo.pixelHeight],[1024,1024],tile)
+      assert.equal(photo.dataFormatDescriptor[0].transferFunction,KHR_DF_TRANSFER_SRGB,tile)
+      assert.equal(photo.levels.length,11,tile)
+      assert.ok(photo.levels.every(level => level.levelData.length>0),tile)
+    }
+  }
+})
 
 test('terrain normals follow measured slopes, including tile edges', () => {
   const heights = Uint16Array.from({length:gridSize**2},(_,i) =>
@@ -35,7 +51,6 @@ test('bundled route coordinates have aerial tiles with plausible road elevations
     const i = Math.floor(lon/tileSize), j = Math.floor(lat/tileSize), key = tileKey(i,j)
     if (!tiles.has(key)) {
       const file = readFileSync(new URL(`./scenery/${key}.bin`,import.meta.url))
-      assert.equal(file.readUInt16BE(count*2),0xffd8,`expected JPEG in ${key}`)
       tiles.set(key,Uint16Array.from({length:count},(_,index) => file.readUInt16LE(index*2)))
     }
     const [west,,,north] = tileBounds(i,j)

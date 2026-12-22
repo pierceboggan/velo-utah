@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js'
 import {groundSeasonGLSL,snowGLSL} from './seasons.js'
 import buildings from './buildings.json' with {type:'json'}
 import {distantIndices, gridSize, sceneryRadius, tileBounds, tileElevation, tileNormals, tileSize} from './scenery-grid.js'
@@ -132,7 +133,7 @@ function landscapeFade(material,tile,center,terrain=false) {
   }
 }
 
-async function loadTile(tile,signal,light,center,season) {
+async function loadTile(tile,signal,textures,light,center,season) {
   const response = await fetch(tile.url,{signal})
   if (!response.ok) throw Error(`HTTP ${response.status}`)
   const data = await response.arrayBuffer()
@@ -145,17 +146,15 @@ async function loadTile(tile,signal,light,center,season) {
     heights = Uint16Array.from({length:count},(_,i) => view.getUint16(i*2,true))
     photo = new Uint8Array(data,2*count)
   }
-  const image = await createImageBitmap(new Blob([photo],{type:'image/jpeg'}),{
-    imageOrientation:'flipY'
-  })
+  if (signal.aborted) return
+  const buffer = data.slice(photo.byteOffset)
+  const texture = await new Promise((resolve,reject) => textures.parse(buffer,resolve,reject))
   if (signal.aborted) {
-    image.close()
+    texture.dispose()
     return
   }
-  const texture = new T.Texture(image)
   texture.colorSpace = T.SRGBColorSpace
   texture.anisotropy = 8
-  texture.needsUpdate = true
   const {west,north,width,depth} = tile
   const geometry = new T.PlaneGeometry(width,depth,size-1,size-1)
   geometry.rotateX(-Math.PI/2)
@@ -189,7 +188,8 @@ async function loadTile(tile,signal,light,center,season) {
   return {mesh,heights,mask,geometry,distant}
 }
 
-export function scenery(scene,invalidate,season) {
+export function scenery(scene,renderer,invalidate,season) {
+  const textures = new KTX2Loader().setWorkerLimit(2).detectSupport(renderer)
   const group = new T.Group()
   const light = {value:new T.Vector3(0,1,0)}
   const center = {value:new T.Vector2()}
@@ -249,7 +249,6 @@ export function scenery(scene,invalidate,season) {
     } else if (tile.parent) tile.parent.coverage.value[tile.index] = 0
     group.remove(mesh)
     mesh.material.map.dispose()
-    mesh.material.map.image.close()
     tile.geometry.dispose()
     tile.distant.dispose()
     mesh.material.dispose()
@@ -264,7 +263,7 @@ export function scenery(scene,invalidate,season) {
     const controller = new AbortController()
     tile.controller = controller
     try {
-      const result = await loadTile(tile,controller.signal,light,center,season)
+      const result = await loadTile(tile,controller.signal,textures,light,center,season)
       if (!result) return
       Object.assign(tile,result)
       selectGeometry(tile)

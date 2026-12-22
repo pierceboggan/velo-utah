@@ -1,6 +1,7 @@
 import {mkdir, readdir, writeFile} from 'node:fs/promises'
 import {routes, course} from '../ride.js'
 import {tileBounds, tileSize, gridSize, tileKey, sceneryRadius} from '../scenery-grid.js'
+import {encodeSceneryPhoto} from './encode-scenery-photo.js'
 
 const dem = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage'
 const naip = 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage'
@@ -81,8 +82,7 @@ await Promise.all(Array.from({length:10},async () => {
     try {
       const tiff = await raster(dem,padded,gridSize,{format:'tiff',pixelType:'F32',compression:'None'})
       const photo = await raster(naip,bounds,1024,{format:'jpg',bandIds:'0,1,2'})
-      if (photo.readUInt16BE(0)!==0xffd8) throw Error('Expected a NAIP JPEG')
-      await writeFile(new URL(`${key}.bin`,output),Buffer.concat([elevations(tiff),photo]))
+      await writeFile(new URL(`${key}.bin`,output),Buffer.concat([elevations(tiff),await encodeSceneryPhoto(photo)]))
       console.log(key)
     } catch (error) {
       errors.push(key)

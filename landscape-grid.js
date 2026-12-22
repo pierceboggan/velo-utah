@@ -43,8 +43,7 @@ export function landscapeCoverage(track) {
 
 export function decodeLandscape(data) {
   const bytes = new Uint8Array(data)
-  if (bytes.length<=landscapeHeader+2 || bytes[landscapeHeader]!==255 || bytes[landscapeHeader+1]!==216)
-    throw Error('Incomplete landscape tile')
+  if (bytes.length<=landscapeHeader) throw Error('Incomplete landscape tile')
   const view = new DataView(data)
   const heights = Uint16Array.from({length:landscapeGrid**2},(_,i) => view.getUint16(i*2,true))
   const mask = bytes.subarray(heights.byteLength,landscapeHeader)

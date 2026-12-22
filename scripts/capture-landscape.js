@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process'
 import {mkdir,readdir,writeFile} from 'node:fs/promises'
 import {course,routes} from '../ride.js'
 import {detailGrid,landscapeBounds,landscapeCoverage,landscapeGrid} from '../landscape-grid.js'
+import {encodeSceneryPhoto} from './encode-scenery-photo.js'
 
 const dem = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage'
 const naip = 'https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPImagery/ImageServer/exportImage'
@@ -141,7 +142,7 @@ await Promise.all(Array.from({length:6},async () => {
         raster([naip,usda],bounds,1024,{format:'jpg',bandIds:'0,1,2',compressionQuality:77},0xffd8),
         raster([naip,usda],bounds,detailGrid,{format:'jpg',bandIds:'3,0,1',compressionQuality:88},0xffd8,vegetationMask)
       ])
-      await writeFile(new URL(`${key}.bin`,output),Buffer.concat([heights,mask,photo]))
+      await writeFile(new URL(`${key}.bin`,output),Buffer.concat([heights,mask,await encodeSceneryPhoto(photo)]))
       console.log(key)
     } catch (error) {
       errors.push(key)
