@@ -339,6 +339,9 @@ Opening `/?test=1` enables `window.__veloTest.seek(meters)` and
 `window.__veloTest.stats()` for repeatable scenery diagnostics. Normal URLs
 leave this harness disabled. Test mode uses a 256 px shadow map to keep software
 WebGL runs practical while exercising the same terrain and vegetation buffers.
+If WebGL is interrupted, the ride pauses and its progress is saved. The scene
+redraws when the browser restores WebGL. Select **Resume** to continue, or
+reload to recover the saved ride if the scene stays blank.
 Software Chromium checks resource growth;
 reproducing a hardware-specific Edge crash still requires that browser and GPU.
 

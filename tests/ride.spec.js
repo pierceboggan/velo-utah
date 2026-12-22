@@ -31,7 +31,9 @@ const test = base.extend({
           cellReplacements:cells.size-current.size,
           orphanCells:[...cells].filter(buffer => buffers.has(buffer) && !current.has(buffer)).length}
       }
-      document.addEventListener('webglcontextlost',() => { throw Error('WebGL context lost') },true)
+      document.addEventListener('webglcontextlost',() => {
+        if (!window.__loseContext) throw Error('Unexpected WebGL context loss')
+      },true)
     })
     await use(page)
     expect(errors).toEqual([])
@@ -74,6 +76,50 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await page.keyboard.press('h')
   await page.keyboard.press('Escape')
   await expect(page.locator('body')).not.toHaveClass('cinema')
+})
+
+test('WebGL context loss checkpoints the ride and redraws before manual resume', async ({page}) => {
+  const stats = () => page.evaluate(() => window.__veloTest.stats())
+  await expect.poll(async () => (await stats()).textures).toBeGreaterThan(0)
+  await page.locator('#power').fill('400')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => {
+    const gl = document.querySelector('#scene').getContext('webgl2')
+    window.__loseContext = gl.getExtension('WEBGL_lose_context')
+    window.__loseContext.loseContext()
+  })
+
+  const resume = page.getByRole('button',{name:'Resume',exact:true})
+  await expect(resume).toBeDisabled()
+  await expect(page.locator('#notice')).toContainText('3D graphics interrupted')
+  expect((await stats()).contextLost).toBe(true)
+  const checkpoint = await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
+  expect(checkpoint.events.map(event => event.type)).toEqual(['start','stop'])
+  expect(checkpoint.samples.at(-1).distanceMeters).toBeGreaterThan(0)
+  const progress = await page.locator('#progress').getAttribute('d')
+  await page.locator('body').press('Space')
+  await expect(resume).toBeDisabled()
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+
+  const pixel = await page.evaluate(() => new Promise(resolve => {
+    const canvas = document.querySelector('#scene')
+    canvas.addEventListener('webglcontextrestored',() => requestAnimationFrame(() => {
+      const gl = canvas.getContext('webgl2')
+      const rgba = new Uint8Array(4)
+      gl.readPixels(gl.drawingBufferWidth >> 1,gl.drawingBufferHeight >> 1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+      resolve([...rgba])
+    }),{once:true})
+    window.__loseContext.restoreContext()
+    delete window.__loseContext
+  }))
+  expect(pixel.slice(0,3).some(channel => channel > 0)).toBe(true)
+  expect((await stats()).frame).toBeGreaterThan(0)
+  await expect(page.locator('#notice')).toBeHidden()
+  await expect(resume).toBeEnabled()
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await resume.click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d',progress)
 })
 
 test('garage previews, cancels and saves a look without losing progress, including offline', async ({page,context}) => {
