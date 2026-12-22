@@ -2,7 +2,19 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {routes} from './ride.js'
-import {gridSize, tileBounds, tileElevation, tileKey, tileSize} from './scenery-grid.js'
+import {gridSize, tileBounds, tileElevation, tileKey, tileNormals, tileSize} from './scenery-grid.js'
+
+test('terrain normals follow measured slopes, including tile edges', () => {
+  const heights = Uint16Array.from({length:gridSize**2},(_,i) =>
+    10000+10*(i%gridSize)+20*Math.floor(i/gridSize))
+  const normals = tileNormals(heights,gridSize-1,gridSize-1)
+  const length = Math.sqrt(6)
+  for (const i of [0,gridSize+1,gridSize**2-1]) {
+    assert.ok(Math.abs(normals[3*i]+1/length)<1e-6)
+    assert.ok(Math.abs(normals[3*i+1]-1/length)<1e-6)
+    assert.ok(Math.abs(normals[3*i+2]+2/length)<1e-6)
+  }
+})
 
 test('terrain sampling follows the rendered triangles and includes tile edges', () => {
   const heights = new Uint16Array(gridSize**2)

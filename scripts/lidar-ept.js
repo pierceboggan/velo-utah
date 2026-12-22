@@ -1,5 +1,7 @@
 // Minimal reader for USGS 3DEP Entwine Point Tile (EPT) lidar on AWS Open Data.
 import {createLazPerf} from 'laz-perf'
+import {mkdir,readFile,rename,writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
 
 const R = 6378137
 export const mercator = (lon,lat) => [R*lon*Math.PI/180,R*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))]
@@ -14,7 +16,7 @@ async function get(url,type='json') {
       const response = await fetch(url,{signal:AbortSignal.timeout(120000)})
       if (response.status===404) return
       if (!response.ok) throw Error(`HTTP ${response.status}`)
-      return type==='json' ? response.json() : new Uint8Array(await response.arrayBuffer())
+      return type==='json' ? await response.json() : new Uint8Array(await response.arrayBuffer())
     } catch (error) {
       if (attempt>=4) throw Error(`${url}: ${error.message}`)
       await new Promise(resolve => setTimeout(resolve,2000*(attempt+1)))
@@ -22,9 +24,14 @@ async function get(url,type='json') {
   }
 }
 
-export async function dataset(name) {
+export const pointStride = 7
+
+export async function dataset(name,cache) {
   const root = bucket+name+'/'
   const info = await get(root+'ept.json')
+  if (!info || info.srs.horizontal!=='3857') throw Error(`${name}: expected a Web Mercator EPT dataset`)
+  const cacheDir = cache && join(cache,name)
+  if (cacheDir) await mkdir(cacheDir,{recursive:true})
   const hierarchy = new Map()
   async function load(key) {
     const page = await get(`${root}ept-hierarchy/${key}.json`)
@@ -38,6 +45,9 @@ export async function dataset(name) {
   async function nodes([west,south,east,north],maxDepth) {
     const found = []
     async function visit(d,x,y,z) {
+      const size = side/2**d
+      const w = x0+x*size, s = y0+y*size
+      if (w>east || w+size<west || s>north || s+size<south) return
       const key = `${d}-${x}-${y}-${z}`
       let count = hierarchy.get(key)
       if (count===undefined) return
@@ -45,9 +55,6 @@ export async function dataset(name) {
         await load(key)
         count = hierarchy.get(key)
       }
-      const size = side/2**d
-      const w = x0+x*size, s = y0+y*size
-      if (w>east || w+size<west || s>north || s+size<south) return
       if (count>0) found.push(key)
       if (d===maxDepth) return
       for (const [dx,dy,dz] of [[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]])
@@ -57,44 +64,60 @@ export async function dataset(name) {
     return found
   }
 
-  // Decode one node into packed [x,y,z,class,returnNumber,returnCount] rows.
+  // Decode packed [x,y,z,class,returnNumber,returnCount,intensity] rows.
   async function points(key) {
-    const bytes = await get(`${root}ept-data/${key}.laz`,'bytes')
-    if (!bytes) return new Float64Array(0)
-    laz ??= await createLazPerf()
+    const path = cacheDir && join(cacheDir,`${key}.laz`)
+    let bytes
+    if (path) {
+      try { bytes = await readFile(path) }
+      catch (error) { if (error.code!=='ENOENT') throw error }
+    }
+    if (!bytes) {
+      bytes = await get(`${root}ept-data/${key}.laz`,'bytes')
+      if (!bytes) throw Error(`${name}: missing indexed node ${key}`)
+      if (path) {
+        const temp = `${path}.${process.pid}.part`
+        await writeFile(temp,bytes)
+        await rename(temp,path)
+      }
+    }
+    const wasm = await (laz ??= createLazPerf())
     const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
     const scale = [131,139,147].map(o => view.getFloat64(o,true))
     const offset = [155,163,171].map(o => view.getFloat64(o,true))
-    const file = laz._malloc(bytes.length)
-    laz.HEAPU8.set(bytes,file)
-    const reader = new laz.LASZip()
+    const file = wasm._malloc(bytes.length)
+    wasm.HEAPU8.set(bytes,file)
+    const reader = new wasm.LASZip()
     try {
       reader.open(file,bytes.length)
       const count = reader.getCount(), length = reader.getPointLength(), format = reader.getPointFormat()
-      const point = laz._malloc(length)
-      const out = new Float64Array(count*6)
+      const point = wasm._malloc(length)
+      const out = new Float64Array(count*pointStride)
       try {
-        for (let i=0;i<count;i++) {
+        const extended = format>=6
+        let heap = wasm.HEAPU8, p = new DataView(heap.buffer,point,length)
+        for (let i=0,o=0;i<count;i++,o+=pointStride) {
           reader.getPoint(point)
-          const p = new DataView(laz.HEAPU8.buffer,point,length)
-          const extended = format>=6
+          if (heap!==wasm.HEAPU8) {
+            heap = wasm.HEAPU8
+            p = new DataView(heap.buffer,point,length)
+          }
           const returns = p.getUint8(14)
-          out.set([
-            p.getInt32(0,true)*scale[0]+offset[0],
-            p.getInt32(4,true)*scale[1]+offset[1],
-            p.getInt32(8,true)*scale[2]+offset[2],
-            extended ? p.getUint8(16) : p.getUint8(15)&31,
-            extended ? returns&15 : returns&7,
-            extended ? returns>>4 : (returns>>3)&7
-          ],i*6)
+          out[o] = p.getInt32(0,true)*scale[0]+offset[0]
+          out[o+1] = p.getInt32(4,true)*scale[1]+offset[1]
+          out[o+2] = p.getInt32(8,true)*scale[2]+offset[2]
+          out[o+3] = extended ? p.getUint8(16) : p.getUint8(15)&31
+          out[o+4] = extended ? returns&15 : returns&7
+          out[o+5] = extended ? returns>>4 : (returns>>3)&7
+          out[o+6] = p.getUint16(12,true)
         }
       } finally {
-        laz._free(point)
+        wasm._free(point)
       }
       return out
     } finally {
       reader.delete()
-      laz._free(file)
+      wasm._free(file)
     }
   }
 

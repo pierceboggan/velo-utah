@@ -33,6 +33,8 @@
       <circle id="location" r="6" fill="#ff612b" stroke="white" stroke-width="2"/>
     </svg>
     <div class="grade"><strong id="grade"></strong> grade <span id="alt"></span></div>
+    <div class="companion-gap" id="paceGap" hidden></div>
+    <div class="companion-gap" id="pastGap" hidden></div>
   </aside>
   <aside class="panel workout">
     <button id="workoutChoose">Workout</button>
@@ -51,6 +53,11 @@
       <div><small>Remaining</small><strong id="remaining"></strong> mi</div>
       <button class="primary" id="ride">Start ride</button>
     </div>
+    <div class="ride-actions">
+      <button id="endRide" hidden>End ride</button>
+      <button id="discardRide" hidden>Discard ride</button>
+      <button id="downloadRide" hidden>Download FIT</button>
+    </div>
     <svg id="profile" viewBox="0 0 800 48" preserveAspectRatio="none" aria-label="Elevation profile">
       <path id="elevation" fill="#446173" stroke="#a8c7d4" stroke-width="1.5"/>
       <path id="progress" stroke="#ff713d" stroke-width="4"/>
@@ -66,6 +73,12 @@
     <div class="row"><b>Heart rate</b><button id="heart">Connect</button></div>
     <p id="heartText">Garmin HRM or another Bluetooth heart rate strap</p>
     <label class="row">Rider weight (kg) <input id="kg" type="number" min="30" max="250" step="0.1" value="75" required></label>
+    <h3>Ride companions</h3>
+    <label><input id="paceEnabled" type="checkbox"> Pace partner</label>
+    <label class="row">Target (W/kg) <input id="paceTarget" type="number" min="0.5" max="10" step="0.1" value="2.5" required disabled></label>
+    <label><input id="pastEnabled" type="checkbox" disabled> Past ride</label>
+    <p id="pastStatus">Checking for a completed ride...</p>
+    <p>Choose companions before starting. They do not affect your ride or trainer.</p>
     <label class="row">Lighting <select id="lighting"></select></label>
     <label class="row">Google Maps key <input id="mapsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Photorealistic 3D"></label>
     <p>Map Tiles API key for Google's photorealistic 3D scenery. Stored only in this browser.</p>
@@ -74,7 +87,7 @@
   <dialog id="routes">
     <form method="dialog"><button aria-label="Close">&times;</button></form>
     <h2>Choose a route</h2>
-    <p>Changing routes resets your ride.</p>
+    <p>Changing routes discards the current unfinished ride.</p>
     <div id="list"></div>
     <label class="import">Import GPX with elevation<input id="file" type="file" accept=".gpx"></label>
     <p id="fileError" role="alert"></p>
