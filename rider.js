@@ -28,12 +28,14 @@ function joint(out,a,b,first,second,pole,axis,bend) {
   return out.copy(a).addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,first*first-along*along)))
 }
 
-export function createRider() {
+export function createRider({opacity = 1} = {}) {
   const body = new T.Group(), bike = new T.Group()
   body.add(bike)
   const materials = {}
   function material(name,color,roughness = .68,metalness = 0) {
-    materials[name] = new T.MeshStandardMaterial({color,roughness,metalness})
+    materials[name] = new T.MeshStandardMaterial({
+      color,roughness,metalness,transparent:opacity < 1,opacity,depthWrite:opacity === 1
+    })
   }
   for (const [name,color,roughness,metalness] of [
     ['paint',garageDefaults.paint,.34,.2],['rubber','#171c23'],['rim','#27303b',.42,.25],
@@ -52,7 +54,7 @@ export function createRider() {
   }
   function mesh(parent,geometry,mat,shadow = false) {
     const part = new T.Mesh(geometry,materials[mat])
-    part.castShadow = shadow
+    part.castShadow = shadow && opacity === 1
     parent.add(part)
     return part
   }
@@ -268,11 +270,13 @@ export function createRider() {
   })
 
   const a = v(), b = v(), c = v(), d = v(), axis = v(), bend = v()
-  function pose(phase,roll,stand = 0,look = 0,turn = 0,effort = 0) {
-    bike.rotation.z = (.012*effort+.032*stand)*sin(phase)
+  function pose(phase,roll,stand = 0,look = 0,turn = 0,effort = 0,grade = 0) {
+    const bank = T.MathUtils.clamp(-turn*.52,-.26,.26)
+    bike.rotation.z = bank+(.012*effort+.032*stand)*sin(phase)
     torso.position.set((.012+.027*stand)*effort*sin(phase),saddle.y+.067+.080*stand+
       .008*stand*cos(phase*2),saddle.z-.025-.143*stand)
-    torso.rotation.set(-.12*stand, .038*stand*sin(phase),-.04*stand*sin(phase))
+    torso.rotation.set(-.12*stand-T.MathUtils.clamp(grade,-20,20)*.002,
+      .038*stand*sin(phase),bank*.48-.04*stand*sin(phase))
     torso.updateMatrix()
     head.rotation.set(.045*cos(look)-.055*stand,
       T.MathUtils.clamp(turn*2,-.26,.26)+.065*sin(look),-.035*sin(look))

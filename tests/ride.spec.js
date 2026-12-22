@@ -737,6 +737,7 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
     await page.getByRole('button',{name:'Close',exact:true}).first().click()
     await page.getByRole('button',{name:'Start ride',exact:true}).click()
     await expect(page.locator('#paceGap')).toContainText('Pace partner:')
+    await expect(page.locator('#scene')).toHaveAttribute('data-drafting','active',{timeout:10000})
     await page.waitForTimeout(1000)
     await page.getByRole('button',{name:'Pause',exact:true}).click()
     const gap = await page.locator('#paceGap').textContent()
