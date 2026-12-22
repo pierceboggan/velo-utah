@@ -31,6 +31,11 @@ strong { font-size:22px }
 .stats .manual { display:grid; gap:10px; margin:16px 0 0; padding-top:14px; border-top:1px solid #ffffff26 }
 .manual input { width:100%; margin:0; cursor:pointer }
 .map { width:268px; right:24px }
+.workout { top:90px; left:50%; transform:translateX(-50%); width:220px; padding:12px; text-align:center }
+.workout button { width:100%; padding:8px }
+#workoutDisplay { padding-top:10px }
+#workoutName { overflow-wrap:anywhere; margin-bottom:6px }
+#workoutTarget { display:block; margin-bottom:4px }
 #choose { background:transparent; padding:0; width:100%; font-size:19px; text-align:left }
 #name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font-weight:bold; text-transform:uppercase }
@@ -69,11 +74,15 @@ button:focus-visible { outline:2px solid white; outline-offset:3px }
   aside { top:66px; padding:12px }
   .stats { width:190px; left:12px }
   .map { width:212px; right:12px }
+  .workout { top:66px; width:180px }
   .power b { font-size:34px }
   .stats>div { margin-bottom:5px }
   footer { bottom:10px }
   .metrics { padding:10px 14px }
   #profile { height:30px }
+}
+@media (max-width:620px) {
+  .workout { top:auto; bottom:135px; left:12px; transform:none; width:190px }
 }
 #credits { position:fixed; left:8px; bottom:4px; font-size:10px; color:#fff; text-shadow:0 1px 2px #000a; pointer-events:none; z-index:1 }
 #mapsKey { width:12em }

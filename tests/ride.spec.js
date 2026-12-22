@@ -1,4 +1,5 @@
 import {test as base,expect} from '@playwright/test'
+import {readFile} from 'node:fs/promises'
 
 const test = base.extend({
   page:async ({page},use) => {
@@ -342,6 +343,102 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#settings')).toBeVisible()
   await expect(page.locator('#kg')).toBeFocused()
   await expect(page.locator('#time')).toHaveText('00:00')
+})
+
+test('ZWO parser expands intervals, interpolates ramps and rejects unsupported definitions', async ({page}) => {
+  const source = await readFile(new URL('../workout.js',import.meta.url),'utf8')
+  const results = await page.evaluate(async source => {
+    const url = URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
+    const {parseWorkout,workoutAt} = await import(url)
+    URL.revokeObjectURL(url)
+    const workout = parseWorkout(`<workout_file><name>Synthetic</name><sportType>bike</sportType><workout>
+      <Warmup Duration="10" PowerLow=".4" PowerHigh=".8"/>
+      <IntervalsT Repeat="2" OnDuration="4" OffDuration="3" OnPower="1.2" OffPower=".5"/>
+      <Ramp Duration="4" PowerLow=".8" PowerHigh=".4"/><FreeRide Duration="5"/>
+      <Cooldown Duration="10" PowerLow=".6" PowerHigh=".3"/>
+    </workout></workout_file>`)
+    const invalid = [
+      '<workout_file><workout><SteadyState Duration="5" Power=""/></workout></workout_file>',
+      '<workout_file><workout><IntervalsT Repeat="1.5" OnDuration="1" OffDuration="1" OnPower="1" OffPower=".5"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1" Cadence="90"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1"><textevent timeoffset="1" message="x"/></SteadyState></workout></workout_file>',
+      '<workout_file><workout><constructor/></workout></workout_file>',
+      '<workout_file><sportType>run</sportType><workout><FreeRide Duration="1"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="0"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="86401"/></workout></workout_file>',
+      '<workout_file>'
+    ].map(xml => {
+      try { parseWorkout(xml); return null } catch (error) { return error.message }
+    })
+    return {workout,targets:[0,5,10,14,17,21,24,26,28,33,43].map(t => workoutAt(workout,t,200)),invalid}
+  },source)
+  expect(results.workout.total).toBe(43)
+  expect(results.workout.steps.map(step => step.label)).toEqual([
+    'Warmup','Interval','Recovery','Interval','Recovery','Ramp','Free ride','Cooldown'
+  ])
+  expect(results.targets.map(step => step?.watts ?? null)).toEqual([80,120,240,100,240,100,160,120,null,120,null])
+  expect(results.invalid.every(message => typeof message === 'string')).toBe(true)
+})
+
+test('workout import follows active ride time and survives route changes', async ({page}) => {
+  test.setTimeout(180000)
+  await page.locator('#choose').click()
+  await page.getByRole('button',{name:/Kamas Loop/}).click()
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  const upload = content => page.locator('#workoutFile').setInputFiles({
+    name:'synthetic.zwo',mimeType:'application/xml',buffer:Buffer.from(content)
+  })
+  await upload('<workout_file><workout><Unsupported/></workout></workout_file>')
+  await expect(page.locator('#workoutError')).toContainText('Unsupported workout step')
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutName')).toHaveText('Test session')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.getByRole('button',{name:'Pause',exact:true}).click()
+  const step = await page.locator('#workoutStep').textContent()
+  await page.waitForTimeout(1200)
+  await expect(page.locator('#workoutStep')).toHaveText(step)
+  await page.locator('#workoutChoose').click()
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Resume',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:/Empire Pass/}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+})
+
+test('workouts import after an offline reload', async ({page,context}) => {
+  test.setTimeout(180000)
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  await page.locator('#workoutFile').setInputFiles({
+    name:'offline.zwo',mimeType:'application/xml',
+    buffer:Buffer.from('<workout_file><name>Offline</name><workout><SteadyState Duration="10" Power=".75"/></workout></workout_file>')
+  })
+  await expect(page.locator('#workoutName')).toHaveText('Offline')
+  await expect(page.locator('#workoutTarget')).toHaveText('180 W')
+})
+
+test('starter session validates FTP and can be removed', async ({page}) => {
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('0')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workouts')).toBeVisible()
+  await page.locator('#ftp').fill('200')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workoutName')).toHaveText('Starter session')
+  await expect(page.locator('#workoutTarget')).toHaveText('100 W')
+  await page.locator('#workoutChoose').click()
+  await page.locator('#workoutClear').click()
+  await expect(page.locator('#workoutDisplay')).toBeHidden()
 })
 
 test('quality selection applies immediately and survives reload', async ({page}) => {
