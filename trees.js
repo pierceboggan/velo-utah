@@ -601,7 +601,8 @@ const KINDS = [
   {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7}
 ]
 
-export function forest() {
+export function forest(initialLod = LOD) {
+  let lod = [...initialLod]
   const atlas = paintAtlas()
   const group = new T.Group()
   group.name = 'forest'
@@ -612,7 +613,7 @@ export function forest() {
     const lods = [0,1].map(far => {
       const material = new T.MeshStandardMaterial({map:atlas,color:spec.color,vertexColors:true,alphaTest:.5,
         alphaToCoverage:true,side:T.DoubleSide,roughness:.88,metalness:0})
-      material.userData.u = {tTime:time,tLod:{value:new T.Vector2(...LOD)},tFar:{value:far},tTrans:{value:spec.trans}}
+      material.userData.u = {tTime:time,tLod:{value:new T.Vector2(...lod)},tFar:{value:far},tTrans:{value:spec.trans}}
       material.onBeforeCompile = treeShader
       return {geometry:spec.make(!!far),material,mesh:null}
     })
@@ -644,7 +645,7 @@ export function forest() {
     })
   }
   const partition = frame => {
-    const near2 = LOD[1]**2, far2 = LOD[0]**2, counts = []
+    const near2 = lod[1]**2, far2 = lod[0]**2, counts = []
     for (const k of kinds) {
       const [a,b] = k.lods.map(l => l.mesh), am = a.instanceMatrix.array, bm = b.instanceMatrix.array
       const ac = a.instanceColor.array, bc = b.instanceColor.array
@@ -713,6 +714,11 @@ export function forest() {
   const tint = [0,0,0]
   return {
     group,
+    setLod(value) {
+      lod = [...value]
+      for (const k of kinds) for (const l of k.lods) l.material.userData.u.tLod.value.set(...lod)
+      seen = false
+    },
     set(list) {
       const counts = [0,0,0]
       for (const t of list) counts[t.kind === 1 || t.kind === 2 ? t.kind : 0]++

@@ -1,9 +1,11 @@
 import {routes,course,readGPX,advance} from './ride.js'
+import {routePreview,routeRemaining} from './climb.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
 import {parseWorkout,workoutAt,starterWorkout} from './workout.js'
+import {qualitySelection} from './quality.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
@@ -15,9 +17,18 @@ function text(id,value) {
 }
 const feet = m => Math.round(m/.3048).toLocaleString('en-US')
 const miles = m => (m/1609.344).toFixed(2)
+function previewText(track) {
+  const preview = routePreview(track)
+  return `Route total: ${miles(preview.length)} mi, ${feet(preview.gain)} ft gain. Steepest ${preview.window} m: ${preview.steepestGrade.toFixed(1)}%.`
+}
+function remainingText(distance) {
+  const remaining = routeRemaining(track,distance)
+  text('remaining',miles(remaining.distance))
+  text('gainRemaining',feet(remaining.gain))
+}
 function createWorld() {
   try {
-    return world($('scene'))
+    return world($('scene'),message)
   } catch (error) {
     message('Unable to start 3D. Enable hardware acceleration and WebGL 2, then reload.')
     throw error
@@ -32,6 +43,13 @@ let resistance, lastGrade, lastWrite = 0, writing = false
 let storageError = ''
 const devices = {}
 const readings = {}
+let trainerMode = false, waitingForPower = false
+const fresh = (key,now = performance.now()) => now-readings[key]?.at < 4000 ? readings[key].value : undefined
+
+function waitForTrainer() {
+  waitingForPower = true
+  if (!storageError) message(devices.trainer ? 'Waiting for trainer power. Pedal, then resume.' : 'Trainer disconnected. Reconnect, or choose manual power in Devices.')
+}
 
 function message(value) {
   text('notice',value)
@@ -64,7 +82,6 @@ function checkpoint() {
 function sample(now = Date.now()) {
   const point = track.at(ride.distance)
   const {lon,lat} = track.unproject(point.x,point.z)
-  const fresh = key => performance.now()-readings[key]?.at < 4000 ? readings[key].value : undefined
   const record = {
     timestamp:now,elapsedSeconds:ride.time,distanceMeters:ride.distance,
     latitude:lat,longitude:lon,altitude:point.y,speed:ride.speed
@@ -192,6 +209,10 @@ function select(route, imported, restoring = false) {
   refreshTrace()
   text('name',route.name)
   text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
+  text('routePreview',previewText(track))
+  text('remainingLabel',route.summit && !imported ? 'To summit' : 'Route distance left')
+  text('gainRemainingLabel',route.summit && !imported ? 'Gain to summit' : 'Route gain left')
+  remainingText(0)
   chart()
   $('routes').close()
   return true
@@ -199,10 +220,12 @@ function select(route, imported, restoring = false) {
 
 for (const route of routes) {
   const button = document.createElement('button')
-  button.textContent = route.name
-  const length = document.createElement('span')
-  length.textContent = `${miles(course(route.points).length)} mi`
-  button.append(length)
+  const name = document.createElement('span')
+  name.textContent = route.name
+  const preview = document.createElement('span')
+  preview.className = 'route-preview'
+  preview.textContent = previewText(course(route.points))
+  button.append(name,preview)
   button.onclick = () => select(route)
   $('list').append(button)
 }
@@ -319,6 +342,7 @@ for (const kind of ['trainer','heart']) {
     let device
     try {
       device = await connect(kind, data => {
+        if (device && devices[kind] !== device) return
         for (const [key,value] of Object.entries(data)) readings[key] = {value,at:performance.now()}
       }, reason => {
         if (!device || devices[kind] !== device) return
@@ -329,26 +353,42 @@ for (const kind of ['trainer','heart']) {
           delete readings.power
           delete readings.cadence
           $('control').disabled = true
-          $('power').closest('div').hidden = false
+          $('manual').hidden = false
         } else delete readings.heart
         text(kind,'Connect')
         text(kind+'Text',hint)
-        message(reason)
+        if (kind === 'trainer') {
+          waitingForPower = true
+          if (!storageError) message(`${reason} Reconnect, or choose manual power in Devices.`)
+        } else message(reason)
       })
       devices[kind] = device
       text(kind,'Disconnect')
       text(kind+'Text',device.name)
       if (kind === 'trainer') {
+        trainerMode = true
         $('power').closest('div').hidden = true
+        $('manual').hidden = true
         $('control').disabled = false
+        waitForTrainer()
+      } else {
+        if (waitingForPower) waitForTrainer()
+        else if (!storageError) message('')
       }
-      message('')
     } catch (error) {
       text('error',error.message)
     } finally {
       button.disabled = false
     }
   }
+}
+
+$('manual').onclick = () => {
+  trainerMode = false
+  waitingForPower = false
+  $('manual').hidden = true
+  $('power').closest('div').hidden = false
+  if (!storageError) message('Manual power selected. Resume when ready.')
 }
 
 function pause() {
@@ -371,6 +411,8 @@ $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
 for (const {name,label} of presets) $('lighting').add(new Option(label,name))
 $('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
 $('lighting').onchange = () => draw.lighting($('lighting').value)
+$('quality').value = qualitySelection(localStorage.getItem('velo-utah:quality'))
+$('quality').onchange = () => draw.quality($('quality').value)
 $('mapsKey').value = googleKey()
 $('mapsKey').onchange = () => {
   saveGoogleKey($('mapsKey').value.trim())
@@ -389,6 +431,10 @@ $('ride').onclick = () => {
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
+    return
+  }
+  if (trainerMode && (!devices.trainer || fresh('power') === undefined)) {
+    waitForTrainer()
     return
   }
   if (!$('kg').checkValidity()) {
@@ -432,6 +478,7 @@ $('ride').onclick = () => {
     companionControls(true)
   }
   running = true
+  waitingForPower = false
   if (!storageError) message('')
   text('ride','Pause')
 }
@@ -483,12 +530,16 @@ let last = performance.now()
 function frame(now) {
   const dt = Math.max(0,Math.min((now-last)/1000,.5))
   last = now
-  const fresh = key => now-readings[key]?.at < 4000 ? readings[key].value : undefined
-  const watts = devices.trainer ? fresh('power') : Number($('power').value)
-  const cadence = devices.trainer ? fresh('cadence') : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
+  const watts = trainerMode ? devices.trainer ? fresh('power',now) : undefined : Number($('power').value)
+  const cadence = trainerMode ? fresh('cadence',now) : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
   if (running && watts === undefined) {
     pause()
-    if (!storageError) message('Waiting for trainer power. Pedal, then resume.')
+    waitForTrainer()
+  }
+  if (trainerMode && !running && watts === undefined && !waitingForPower) waitForTrainer()
+  if (waitingForPower && devices.trainer && watts !== undefined) {
+    waitingForPower = false
+    if (!storageError) message('Trainer power ready. Resume when ready.')
   }
   if (running) {
     const previousTime = ride.time
@@ -520,7 +571,7 @@ function frame(now) {
     setGrade(grade)
   text('watts',watts ?? '--')
   text('rpm',cadence === undefined ? '--' : Math.round(cadence))
-  text('hr',devices.heart ? fresh('heart') ?? '--' : '--')
+  text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
   text('speed',(ride.speed*2.23694).toFixed(1))
   text('time',formatTime(ride.time))
   if (workout) {
@@ -529,7 +580,7 @@ function frame(now) {
     text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
   }
   text('distance',miles(d))
-  text('remaining',miles(track.length-d))
+  remainingText(d)
   text('gain',feet(point.gain))
   text('alt',feet(point.y)+' ft')
   text('grade',grade.toFixed(1)+'%')
@@ -550,7 +601,9 @@ try {
         lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
         lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
       throw Error('Saved ride checkpoint is invalid.')
-    select({name:savedRide.routeName,points:savedRide.points},savedRide.imported ? restoredTrack : undefined,true)
+    const summit = !savedRide.imported && routes.some(route =>
+      route.summit && routeKeyForPoints(route.points) === savedRide.routeKey)
+    select({name:savedRide.routeName,points:savedRide.points,summit},savedRide.imported ? restoredTrack : undefined,true)
     ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
     activity = savedRide
     if (activity.events.at(-1)?.type === 'start') {

@@ -2,6 +2,7 @@ import * as T from 'three'
 import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
+import {tileStream} from './lidar-stream.js'
 import {roadside} from './roadside.js'
 
 const R = 6378137, deg = Math.PI/180
@@ -12,9 +13,7 @@ const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
 export const hasLand = files.size>0
 
 // Rider-centred terrain window; it fades out into the aerial-photo tiles beyond.
-const size = 420, step = 1.25, verts = Math.round(size/step)+1
-export const landRadius = size/2-10
-const coverRadius = 70, treeReach = 210, maxTrees = 5000
+const step = 1.25, coverRadius = 70
 const halfRoad = 3.4
 
 async function fetchTile(url,signal) {
@@ -89,12 +88,35 @@ export function ringFade(material,uniforms,inside) {
   material.needsUpdate = true
 }
 
-export function land(invalidate,fallback) {
+export function land(invalidate,fallback,initialQuality,onError) {
   if (!hasLand) return
   const group = new T.Group()
-  const tiles = new Map()
   const uniforms = {ringCenter:{value:new T.Vector2()},ringRadius:{value:0}}
-  let track, center, version = 0, built = -1
+  let track, center, version = 0, built = -1, activeRadius = 0, quality = initialQuality, appliedQuality, job, nextJob = 0, failed = false
+  const worker = new Worker(new URL('./terrain-worker.js',import.meta.url),{type:'module'})
+  worker.onmessage = ({data}) => {
+    if (!job || data.id!==job.id) return
+    job.waiting = false
+    job.result = data
+    invalidate()
+  }
+  const workerFailed = reason => {
+    if (failed) return
+    console.error('Unable to prepare terrain in worker',reason)
+    job?.iterator.return()
+    job = undefined
+    failed = true
+    worker.terminate()
+    onError('Terrain preparation failed. Reload to restore detailed scenery.')
+    invalidate()
+  }
+  worker.onerror = event => workerFailed(event.message)
+  worker.onmessageerror = () => workerFailed('Unable to read worker response')
+  const stream = tileStream(files,fetchTile,relevant => {
+    if (relevant) version++
+    invalidate()
+  })
+  const tiles = stream.tiles
 
   const toMercator = (x,z) => {
     const {lon,lat} = track.unproject(x,z)
@@ -102,39 +124,26 @@ export function land(invalidate,fallback) {
   }
   const toScene = (mx,my) => track.project(mx/R/deg,(2*Math.atan(Math.exp(my/R))-Math.PI/2)/deg)
 
-  function sample(mx,my,field) {
+  function sample(mx,my,field,source = tiles) {
     const gx = mx/tileMeters*cells, gy = my/tileMeters*cells
     const tx = Math.floor(gx/cells), ty = Math.floor(gy/cells)
-    const tile = tiles.get(`${tx}_${ty}`)?.data
+    const tile = source.get(`${tx}_${ty}`)?.data
     if (!tile) return
     return tile[field][Math.min(cells-1,Math.floor(gy-ty*cells))*cells+Math.min(cells-1,Math.floor(gx-tx*cells))]
   }
 
   // Bilinear bare-earth height from lidar, in the same NAVD88 meters as the route and DEM.
-  function groundAt(mx,my) {
+  function groundAt(mx,my,source = tiles) {
     const gx = mx/tileMeters*cells-.5, gy = my/tileMeters*cells-.5
     const x0 = Math.floor(gx), y0 = Math.floor(gy), s = gx-x0, t = gy-y0
-    const h = (dx,dy) => sample((x0+dx+.5)*tileMeters/cells,(y0+dy+.5)*tileMeters/cells,'ground')
+    const h = (dx,dy) => sample((x0+dx+.5)*tileMeters/cells,(y0+dy+.5)*tileMeters/cells,'ground',source)
     const a = h(0,0), b = h(1,0), c = h(0,1), d = h(1,1)
     if (a===undefined || b===undefined || c===undefined || d===undefined) return a ?? b ?? c ?? d
     return (a*(1-s)+b*s)*(1-t)+(c*(1-s)+d*s)*t
   }
   const ground = (x,z) => track && groundAt(...toMercator(x,z))
 
-  const geometry = new T.BufferGeometry()
-  const positions = new Float32Array(verts*verts*3)
-  const roadAttr = new Float32Array(verts*verts), canopyAttr = new Float32Array(verts*verts)
-  const cutAttr = new Float32Array(verts*verts)
-  const indices = []
-  for (let j=0;j<verts-1;j++) for (let i=0;i<verts-1;i++) {
-    const a = j*verts+i, b = a+1, c = a+verts, d = c+1
-    indices.push(a,c,b,b,c,d)
-  }
-  geometry.setIndex(indices)
-  geometry.setAttribute('position',new T.BufferAttribute(positions,3))
-  geometry.setAttribute('road',new T.BufferAttribute(roadAttr,1))
-  geometry.setAttribute('canopy',new T.BufferAttribute(canopyAttr,1))
-  geometry.setAttribute('cut',new T.BufferAttribute(cutAttr,1))
+  let geometry = new T.BufferGeometry()
   const material = terrainMaterial()
   ringFade(material,uniforms,true)
   const terrain = new T.Mesh(geometry,material)
@@ -146,15 +155,16 @@ export function land(invalidate,fallback) {
     polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
   ringFade(roadMaterial,uniforms,true)
   let road
-  const woods = forest(), scatter = cover()
+  const woods = forest(quality.lod), scatter = cover()
   const roadsideDetails = roadside()
   group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
-  function routeIndex(cx,cz) {
+  function* routeIndex(cx,cz,size) {
     const bucket = 16, grid = new Map()
     const reach = size*.75
     for (let i=0;i<track.path.length-1;i++) {
+      if (i%512===0) yield
       const a = track.path[i]
       if (Math.abs(a.x-cx)>reach || Math.abs(a.z-cz)>reach) continue
       const b = track.path[i+1]
@@ -179,51 +189,42 @@ export function land(invalidate,fallback) {
     }
   }
 
-  function rebuild(d) {
+  function* prepare(d,center,settings,revision,course,source) {
+    const {terrainSize:size,treeReach,maxTrees,coverStride} = settings
+    const verts = Math.round(size/step)+1
+    let positions = new Float32Array(verts*verts*3)
+    const roadAttr = new Float32Array(verts*verts), cutAttr = new Float32Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
     const sx = (mx1-mx0)/(verts-1), sy = (my1-my0)/(verts-1)
-    const distance = routeIndex(center.x,center.z)
+    const distance = yield* routeIndex(center.x,center.z,size)
     const mask = new Float32Array(verts*verts)
     let covered = 0
-    for (let j=0;j<verts;j++) for (let i=0;i<verts;i++) {
-      const k = j*verts+i, x = ox+i*step, z = oz+j*step
-      const mx = mx0+i*sx, my = my0+j*sy
-      let h = groundAt(mx,my)
-      if (h===undefined) h = fallback(x,z) ?? center.y
-      else covered++
-      positions[3*k] = x
-      positions[3*k+1] = h
-      positions[3*k+2] = z
-      mask[k] = sample(mx,my,'mask') ?? 0
-      const r = distance(x,z)
-      roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
-      cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
-      // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
-      positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
-    }
-    // Spread the vegetation mask so ground under and beside crowns reads as forest floor.
-    for (let j=0;j<verts;j++) for (let i=0;i<verts;i++) {
-      let sum = 0, n = 0
-      for (let dj=-2;dj<=2;dj++) for (let di=-2;di<=2;di++) {
-        const jj = j+dj, ii = i+di
-        if (jj<0 || ii<0 || jj>=verts || ii>=verts) continue
-        sum += mask[jj*verts+ii]
-        n++
+    for (let j=0;j<verts;j++) {
+      for (let i=0;i<verts;i++) {
+        const k = j*verts+i, x = ox+i*step, z = oz+j*step
+        const mx = mx0+i*sx, my = my0+j*sy
+        let h = groundAt(mx,my,source)
+        if (h===undefined) h = fallback(x,z) ?? center.y
+        else covered++
+        positions[3*k] = x
+        positions[3*k+1] = h
+        positions[3*k+2] = z
+        mask[k] = sample(mx,my,'mask',source) ?? 0
+        const r = distance(x,z)
+        roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
+        cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
+        // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
+        positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
       }
-      canopyAttr[j*verts+i] = Math.min(1,1.6*sum/n)
+      yield
     }
-    geometry.attributes.position.needsUpdate = true
-    geometry.attributes.road.needsUpdate = true
-    geometry.attributes.canopy.needsUpdate = true
-    geometry.attributes.cut.needsUpdate = true
-    geometry.computeVertexNormals()
-    uniforms.ringCenter.value.set(center.x,center.z)
-    uniforms.ringRadius.value = covered ? landRadius : 0
+    // Transfer the grid while the worker computes normals and canopy.
+    const details = yield {positions,mask,verts}
+    positions = details.positions
+    const canopyAttr = details.canopy, normals = details.normals
 
     // Pavement ribbon draped across the true lidar cross-slope.
-    road?.geometry.dispose()
-    road?.removeFromParent()
     const ribbon = [], uv = [], idx = []
     const across = [-1,-.5,0,.5,1]
     const first = Math.max(0,d-size*.6), last = Math.min(track.length,d+size*.6)
@@ -235,7 +236,8 @@ export function land(invalidate,fallback) {
       previous = p
       for (const u of across) {
         const x = p.x+side.x*u*halfRoad, z = p.z+side.z*u*halfRoad
-        ribbon.push(x,(ground(x,z) ?? fallback(x,z) ?? p.y)+.05,z)
+        const [mx,my] = toMercator(x,z)
+        ribbon.push(x,(groundAt(mx,my,source) ?? fallback(x,z) ?? p.y)+.05,z)
         uv.push((u+1)/2,along/12)
       }
       if (rows) for (let i=0;i<across.length-1;i++) {
@@ -243,21 +245,15 @@ export function land(invalidate,fallback) {
         idx.push(p0,p0+1,c,p0+1,c+1,c)
       }
       rows++
+      if (rows%32===0) yield
       if (s===last) break
     }
-    const roadGeometry = new T.BufferGeometry()
-    roadGeometry.setAttribute('position',new T.Float32BufferAttribute(ribbon,3))
-    roadGeometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
-    roadGeometry.setIndex(idx)
-    roadGeometry.computeVertexNormals()
-    road = new T.Mesh(roadGeometry,roadMaterial)
-    road.receiveShadow = true
-    group.add(road)
-
     const trees = []
-    for (const {data:tile,tx,ty} of tiles.values()) {
+    for (const {data:tile,tx,ty} of source.values()) {
       if (!tile) continue
+      let examined = 0
       for (const tree of tile.trees) {
+        if (++examined%256===0) yield
         const mx = tx*tileMeters+tree.x, my = ty*tileMeters+tree.y
         const p = toScene(mx,my)
         const far = Math.hypot(p.x-center.x,p.z-center.z)
@@ -265,74 +261,128 @@ export function land(invalidate,fallback) {
         const scale = Math.cos(Math.atan(Math.sinh(my/R)))
         // Crowns overhang the road; keep trunks off the pavement.
         if (distance(p.x,p.z)<halfRoad+1.2) continue
-        trees.push({x:p.x,z:p.z,y:groundAt(mx,my) ?? 0,h:tree.h,r:tree.r*scale,kind:tree.kind,
+        trees.push({x:p.x,z:p.z,y:groundAt(mx,my,source) ?? 0,h:tree.h,r:tree.r*scale,kind:tree.kind,
           seed:(Math.round(mx*2)*7919+Math.round(my*2)*104729)|0,far})
       }
+      yield
     }
     trees.sort((a,b) => a.far-b.far)
-    woods.set(trees.slice(0,maxTrees))
 
     const spots = []
-    const normals = geometry.attributes.normal
     const ci = Math.round(size/2/step)
     const span = Math.ceil(coverRadius/step)
-    for (let j=ci-span;j<=ci+span;j++) for (let i=ci-span;i<=ci+span;i++) {
-      const k = j*verts+i
-      if ((i-ci)**2+(j-ci)**2>span*span) continue
-      const ny = normals.getY(k)
-      spots.push({x:positions[3*k],y:positions[3*k+1],z:positions[3*k+2],
-        nx:normals.getX(k),ny,nz:normals.getZ(k),slope:Math.acos(Math.min(1,ny)),
-        canopy:canopyAttr[k],road:roadAttr[k],
-        seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
+    for (let j=ci-span;j<=ci+span;j+=coverStride) {
+      for (let i=ci-span;i<=ci+span;i+=coverStride) {
+        const k = j*verts+i
+        if ((i-ci)**2+(j-ci)**2>span*span) continue
+        const ny = normals[3*k+1]
+        spots.push({x:positions[3*k],y:positions[3*k+1],z:positions[3*k+2],
+          nx:normals[3*k],ny,nz:normals[3*k+2],slope:Math.acos(Math.min(1,ny)),
+          canopy:canopyAttr[k],road:roadAttr[k],
+          seed:(Math.round(positions[3*k]/step)*73856093^Math.round(positions[3*k+2]/step)*19349663)|0})
+      }
+      yield
     }
-    scatter.set(spots)
-    roadsideDetails.update(track,d,center,landRadius,ground)
-    built = version
+    yield* scatter.build(spots)
+    return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,normals,indices:details.indices,
+      ribbon,uv,idx,trees:trees.slice(0,maxTrees),covered,settings}
+  }
+
+  function commit(next) {
+    if (next.track!==track || next.version!==version) {
+      return false
+    }
+    const nextGeometry = new T.BufferGeometry()
+    nextGeometry.setIndex(new T.BufferAttribute(next.indices,1))
+    for (const [name,array,size] of [
+      ['position',next.positions,3],['normal',next.normals,3],['road',next.roadAttr,1],
+      ['canopy',next.canopyAttr,1],['cut',next.cutAttr,1]
+    ]) nextGeometry.setAttribute(name,new T.BufferAttribute(array,size))
+    geometry.dispose()
+    geometry = terrain.geometry = nextGeometry
+    const roadGeometry = new T.BufferGeometry()
+    roadGeometry.setAttribute('position',new T.Float32BufferAttribute(next.ribbon,3))
+    roadGeometry.setAttribute('uv',new T.Float32BufferAttribute(next.uv,2))
+    roadGeometry.setIndex(next.idx)
+    roadGeometry.computeVertexNormals()
+    road?.geometry.dispose()
+    road?.removeFromParent()
+    road = new T.Mesh(roadGeometry,roadMaterial)
+    road.receiveShadow = true
+    group.add(road)
+    woods.setLod(next.settings.lod)
+    woods.set(next.trees)
+    center = next.center
+    appliedQuality = next.settings.name
+    activeRadius = next.settings.terrainSize/2-10
+    roadsideDetails.update(track,next.d,center,activeRadius,ground)
+    uniforms.ringCenter.value.set(center.x,center.z)
+    uniforms.ringRadius.value = next.covered ? activeRadius : 0
+    built = next.version
     invalidate()
+    return true
   }
 
   function update(course,x,z,d) {
     if (course!==track) {
-      for (const tile of tiles.values()) tile.controller?.abort()
-      tiles.clear()
+      job?.iterator.return()
+      job = undefined
+      stream.clear()
       roadsideDetails.clear()
       track = course
       center = undefined
+      appliedQuality = undefined
+      built = -1
+      uniforms.ringRadius.value = 0
       version++
     }
     const [mx,my] = toMercator(x,z)
-    const pad = size*.9
-    for (let tx=Math.floor((mx-pad)/tileMeters);tx<=Math.floor((mx+pad)/tileMeters);tx++)
-      for (let ty=Math.floor((my-pad)/tileMeters);ty<=Math.floor((my+pad)/tileMeters);ty++) {
-        const key = `${tx}_${ty}`, url = files.get(key)
-        if (!url || tiles.has(key)) continue
-        const tile = {tx,ty,controller:new AbortController()}
-        tiles.set(key,tile)
-        fetchTile(url,tile.controller.signal).then(result => {
-          tile.data = result
-          tile.controller = undefined
-          version++
-          invalidate()
-        }).catch(error => {
-          if (!tile.controller?.signal.aborted) console.warn(`Unable to load lidar ${key}`,error)
-        })
-      }
-    for (const [key,tile] of tiles) {
-      if (Math.max(Math.abs((tile.tx+.5)*tileMeters-mx),Math.abs((tile.ty+.5)*tileMeters-my))>pad*1.6) {
-        tile.controller?.abort()
-        tiles.delete(key)
-      }
-    }
+    stream.update(course,d)
     if (![...tiles.values()].some(tile => tile.data)) return
+    if (job && (job.version!==version ||
+      Math.hypot(job.center.x-x,job.center.z-z)>quality.terrainSize/2-60)) {
+      job.iterator.return()
+      job = undefined
+    }
     const moved = !center || Math.hypot(center.x-x,center.z-z)>30
-    // Rebuild when the rider moves on, or when tiles arrive (at most once every few frames).
-    if (moved || built!==version && performance.now()-(update.last ?? 0)>400) {
-      center = {x,z,y:groundAt(mx,my) ?? fallback(x,z)}
-      update.last = performance.now()
-      rebuild(d)
+    if (!failed && !job && (moved || built!==version)) {
+      const target = {x,z,y:groundAt(mx,my) ?? fallback(x,z)}
+      // Keep a consistent set of loaded tiles throughout a multi-frame build.
+      const source = new Map([...tiles].filter(([,tile]) => tile.data)
+        .map(([key,{data,tx,ty}]) => [key,{data,tx,ty}]))
+      job = {id:++nextJob,version,center:target,iterator:prepare(d,target,quality,version,track,source),waiting:false}
+    }
+    if (job && !job.waiting) {
+      const deadline = performance.now()+4
+      do {
+        const result = job.iterator.next(job.result)
+        job.result = undefined
+        if (result.done) {
+          job = undefined
+          commit(result.value)
+          break
+        }
+        if (result.value) {
+          const {positions,mask,verts} = result.value
+          job.waiting = true
+          worker.postMessage({id:job.id,positions,mask,verts},[positions.buffer,mask.buffer])
+          break
+        }
+      } while (performance.now()<deadline)
+      if (job && !job.waiting) invalidate()
     }
   }
 
   return {group,update,ground,uniforms,
-    covers:(x,z) => track!==undefined && groundAt(...toMercator(x,z))!==undefined}
+    get busy() { return !!job },
+    get appliedQuality() { return appliedQuality },
+    setQuality(value) {
+      quality = value
+      version++
+      job?.iterator.return()
+      job = undefined
+      invalidate()
+    },
+    covers:(x,z) => built>=0 && center!==undefined && Math.hypot(center.x-x,center.z-z)<activeRadius-40 &&
+      groundAt(...toMercator(x,z))!==undefined}
 }

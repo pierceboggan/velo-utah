@@ -47,6 +47,19 @@ from City Hall through Empire Pass (7.47 km) to the pavement at Guardsman Pass
 runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyon.
 All routes include road coordinates and elevations for offline riding.
 
+The route chooser and map show total distance, cumulative uphill elevation gain,
+and the steepest average uphill grade over a full 100 m window. These values use
+the same smoothed, roughly 4 m samples as the ride. A flat or entirely downhill
+route shows 0% steepest uphill grade. Elevation gain sums positive rises and
+includes climbs after descents.
+
+During Empire and Guardsman rides, **To summit** and **Gain to summit** count down
+to the bundled paved pass endpoint. Gain remaining sums the uphill sections still
+ahead, rather than subtracting current altitude from summit altitude. Kamas Loop
+and imported GPX tracks show **Route distance left** and **Route gain left** to
+the route finish; GPX imports do not infer a summit. The preview stays visible
+before starting, and all calculations work offline.
+
 In Devices → Ride setup, enable the pace partner and choose a target in W/kg
 before starting. Its blue rider follows the same route physics with your starting
 weight. The map shows its distance ahead or behind. The purple translucent past
@@ -150,6 +163,10 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+Choose a quality level in **Devices**. Auto adjusts the level during a ride using
+recent frame times. Low, Medium and High stay fixed until you change them; the
+selection is saved in this browser.
+
 An unfinished ride is saved locally during the ride and when paused. After a
 reload it opens paused at the saved position; choose **Resume** to continue.
 Changing routes or selecting **Discard ride** removes the unfinished ride.
@@ -205,6 +222,12 @@ FTMS with Indoor Bike Data and instantaneous power. Resistance also requires
 FTMS indoor bike simulation support. Garmin straps need Bluetooth Heart Rate
 Service. ANT+ only hardware and proprietary trainer protocols are unsupported.
 
+Starting or resuming with a trainer requires a power sample less than four
+seconds old. Zero watts is valid. When power stops arriving, the ride pauses
+and keeps its progress. Fresh power makes the trainer ready; press **Resume**
+to continue. After a disconnect, reconnect and wait for fresh power, or select
+**Use manual power** in **Devices** to switch to the slider explicitly.
+
 Enable **Match resistance to grade** to allow trainer control. Virtual physics
 use the full grade; trainer commands are capped at -5% and +10%. Pause and
 confirm the load eases before disconnecting. A lost connection or abrupt app
@@ -241,8 +264,9 @@ servers when finished.
 
 GitHub Actions runs unit tests and production builds on Node 22 and 24, plus
 Chromium smoke tests for ride controls, route changes, GPX validation, rider
-weight validation, and offline reloads. Browser failures retain screenshots,
-videos, and traces in the workflow artifacts for seven days. Open the local
+weight validation, trainer readiness and recovery, and offline reloads. Browser
+failures retain screenshots, videos, and traces in the workflow artifacts for
+seven days. Open the local
 report with `npx playwright show-report`. Dependabot checks npm packages and
 pinned Actions weekly.
 
@@ -250,6 +274,10 @@ Browser tests use software WebGL so they can run without a GPU. They exercise
 the production UI; visual fidelity and real Bluetooth hardware need manual
 checks in Chrome or Edge. Before changing trainer control, verify pairing,
 grade limits, pause-to-flat behavior, and disconnect handling on hardware.
+Trainer regression tests simulate BLE notifications and FTMS confirmations.
+Cloud tests cannot verify physical load: on a trainer, check zero-watt readiness,
+stop notifications and reconnect mid-ride, confirm progress stays paused until
+Resume, and confirm the load eases on pause with commands limited to -5%/+10%.
 
 ## Code map
 
@@ -258,6 +286,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `app.js` | Ride lifecycle, controls, telemetry, and sensor freshness |
 | `ride.js` | Bundled routes, GPX parsing, route sampling, and power-based physics |
 | `workout.js` | ZWO subset parsing and active-time workout targets |
+| `climb.js` | Sampled route previews and remaining distance and elevation gain |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
