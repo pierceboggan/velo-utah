@@ -6,7 +6,7 @@ export default defineConfig({
   workers:1,
   forbidOnly:!!process.env.CI,
   retries:process.env.CI ? 1 : 0,
-  timeout:90000,
+  timeout:180000,
   expect:{timeout:30000},
   reporter:[['list'],['html',{open:'never'}]],
   use:{
@@ -16,7 +16,7 @@ export default defineConfig({
     deviceScaleFactor:.5,
     trace:'retain-on-failure',
     screenshot:'only-on-failure',
-    video:'retain-on-failure',
+    video:{mode:'retain-on-failure',size:{width:480,height:270}},
     launchOptions:{args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']}
   },
   projects:[{name:'chromium',use:{browserName:'chromium'}}],

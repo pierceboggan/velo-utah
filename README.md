@@ -161,6 +161,11 @@ tags, bridges, culverts, chairlifts and power lines near the built-in routes. Th
 uses the bundled `roadside.json` offline and renders roadside details where lidar is
 available.
 
+Lidar requests prioritize the rider's current window and prefetch up to 800 m
+along the route, with four requests at a time and at most 256 retained tiles.
+Route changes and distance jumps discard stale requests. A covered position
+uses authored scenery once its terrain window has committed.
+
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),
 the textured 3D capture behind Google Earth, and keeps the rider on the captured
@@ -313,9 +318,11 @@ servers when finished.
 
 GitHub Actions runs unit tests and production builds on Node 22 and 24, plus
 Chromium smoke tests for ride controls, route changes, GPX validation, rider
-weight validation, trainer readiness and recovery, and offline reloads. Browser
-failures retain screenshots, videos, and traces in the workflow artifacts for
-seven days. Open the local
+weight validation, trainer readiness and recovery, offline reloads, and authored scenery with lighting switches.
+The authored-scene regression repeats a lidar ride and compares renderer
+resource counts and live WebGL buffers after warming the scene.
+Browser failures retain screenshots,
+videos, and traces in the workflow artifacts for seven days. Open the local
 report with `npx playwright show-report`. Dependabot checks npm packages and
 pinned Actions weekly.
 
@@ -327,6 +334,13 @@ Trainer regression tests simulate BLE notifications and FTMS confirmations.
 Cloud tests cannot verify physical load: on a trainer, check zero-watt readiness,
 stop notifications and reconnect mid-ride, confirm progress stays paused until
 Resume, and confirm the load eases on pause with commands limited to -5%/+10%.
+
+Opening `/?test=1` enables `window.__veloTest.seek(meters)` and
+`window.__veloTest.stats()` for repeatable scenery diagnostics. Normal URLs
+leave this harness disabled. Test mode uses a 256 px shadow map to keep software
+WebGL runs practical while exercising the same terrain and vegetation buffers.
+Software Chromium checks resource growth;
+reproducing a hardware-specific Edge crash still requires that browser and GPU.
 
 ## Code map
 

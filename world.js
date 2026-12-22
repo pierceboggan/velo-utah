@@ -414,6 +414,7 @@ export function world(canvas,onError) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
   sky.quality(qualities[level])
+  if (new URLSearchParams(location.search).get('test')==='1') sky.sun.shadow.mapSize.set(256,256)
   sky.set(localStorage.getItem('velo-utah:lighting') ?? defaultLighting)
   const seasonal = seasonUniforms()
   let season = resolveSeason(localStorage.getItem(seasonKey)), weather = localStorage.getItem(weatherKey)==='true'
@@ -489,6 +490,7 @@ export function world(canvas,onError) {
       photos.group.traverse(obj => obj.material && ringFade(obj.material,terrain.uniforms,false))
     }
     const authored = terrain?.covers(point.x,point.z)
+    if (terrain) terrain.uniforms.ringRadius.value = authored ? terrain.radius : 0
     // Probe from just above the GPS road height so overhanging canopy is not mistaken for pavement.
     const probe = (x,z,y) => real.ground(x,z,y+geoid+8) ?? real.ground(x,z)
     if (real && !authored) real.place(track,point.x,point.z)
@@ -617,6 +619,12 @@ export function world(canvas,onError) {
     localStorage.setItem('velo-utah:lighting',name)
     redraw = true
   }
+  draw.stats = () => ({
+    ...renderer.info.memory,programs:renderer.info.programs.length,frame:renderer.info.render.frame,
+    lighting:sky.preset,contextLost:renderer.getContext().isContextLost()
+  })
+  draw.cellArrays = () => terrain?.group.getObjectByName('groundcover').children
+    .filter(mesh => mesh.geometry?.attributes.aCell).map(mesh => mesh.geometry.attributes.aCell.array) ?? []
   draw.appearance = settings => {
     rider.appearance(settings)
     redraw = true
