@@ -212,6 +212,10 @@ Choose a quality level in **Devices**. Auto adjusts the level during a ride usin
 recent frame times. Low, Medium and High stay fixed until you change them; the
 selection is saved in this browser.
 
+On supported browsers, an active ride asks the browser to keep the screen
+awake. Switching away from the tab still pauses the ride. Choose **Resume**
+when you return.
+
 An unfinished ride is saved locally during the ride and when paused. After a
 reload it opens paused at the saved position; choose **Resume** to continue.
 Changing routes or selecting **Discard ride** removes the unfinished ride.
