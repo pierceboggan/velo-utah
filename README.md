@@ -37,6 +37,8 @@ installs the app shell for offline use. After installation, the app saves
 scenery tiles as you ride online. To warm up the scenery at the start of a
 route, reload online after installation and wait for the detailed scenery to
 appear. Unvisited areas can still be ridden offline with simpler scenery.
+You can open the garage, import a workout, or export a FIT file for the first
+time while offline once the app shell is installed.
 Run `npm start` again and close and reopen app windows to pick up a new build.
 Cached tiles with unchanged filenames carry over to the new build.
 
@@ -223,6 +225,10 @@ drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 Choose a quality level in **Devices**. Auto adjusts the level during a ride using
 recent frame times. Low, Medium and High stay fixed until you change them; the
 selection is saved in this browser.
+
+On supported browsers, an active ride asks the browser to keep the screen
+awake. Switching away from the tab still pauses the ride. Choose **Resume**
+when you return.
 
 An unfinished ride saves to IndexedDB every five seconds of ride time and when
 paused. After a reload it opens paused at the last saved position; choose
