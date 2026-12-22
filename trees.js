@@ -218,10 +218,12 @@ function leafCluster(g,r,[x0,y0,w,h],o) {
   g.restore()
 }
 
+// September leaves: aspen is painted gold so per-grove tints can pull it back toward lime or green;
+// Gambel oak and maple scrub is painted in rust, orange and red.
 const ASPEN = {shape:'aspen',width:.42,stalk:.7,twig:'#6b6452',under:.16,shine:.3,
-  colors:['#5d8a35','#6a983c','#527d2f','#759f45','#47722b','#6b9236'],pale:['#a3b787','#b2c495','#93a877']}
+  colors:['#dcb83c','#e4c64a','#cfa834','#e8d058','#d4b040','#c99e30'],pale:['#e2d59a','#d6c98a','#ebdfa8']}
 const OAK = {shape:'oak',width:.3,stalk:.15,twig:'#4f4538',under:.1,shine:.25,
-  colors:['#4a6b2b','#3e5d25','#567630','#5f7e36','#36521f','#64792f'],pale:['#7e9064','#8a9a6e']}
+  colors:['#b8452a','#c95f2a','#a83a26','#d07a30','#9a4a2a','#c88a3a','#8a5a2c'],pale:['#c98a6a','#d0a070']}
 
 function paintBark(g,r) {
   // quaking aspen: chalky green-white with lenticels and black eye-shaped branch scars
@@ -338,7 +340,7 @@ function paintAtlas() {
   const B = document.createElement('canvas')
   B.width = B.height = S
   const b = B.getContext('2d',{willReadFrequently:true})
-  b.fillStyle = '#2c4128'
+  b.fillStyle = '#3a3826'
   b.fillRect(0,0,S,S)
   for (const f of ['blur(16px)','blur(6px)','blur(2px)']) { b.filter = f; b.drawImage(A,0,0); b.drawImage(A,0,0) }
   b.filter = 'none'
@@ -543,6 +545,24 @@ function oak(far) {
   return m.build()
 }
 
+// Standing dead conifer: a weathered grey spar with a broken top and short bare limbs.
+function snag(far) {
+  const m = builder(), r = rng(far ? 43 : 41), H = 16
+  const sway = v => [0,.02*Math.pow(clamp(v.y/H),2),0]
+  const pts = [], rad = []
+  for (let y = 0; y <= H+.01; y += far ? H/2 : 2) { pts.push(V(.05*Math.sin(y*.4),y,0)); rad.push(.26*(1-.8*y/H)+.1*Math.exp(-y*2)) }
+  pts.seg = 4
+  tube(m,pts,rad,far ? 4 : 7,'oakBark',v => [.75+.25*smooth(0,3,v.y),sway(v)])
+  const limbs = far ? 6 : 26
+  for (let i = 0; i < limbs; i++) {
+    const t = .25+.7*i/limbs+r()*.03, y = H*t, az = r()*TAU, len = (.4+r()*.9)*(1.25-t)*(r() < .25 ? .35 : 1)
+    const droop = -.15-r()*.5, o = V(0,y,0)
+    const d = V(Math.cos(az)*Math.cos(droop),Math.sin(droop),Math.sin(az)*Math.cos(droop))
+    tube(m,[o,o.clone().addScaledVector(d,len)],[.045*(1.2-t),.01],3,'oakBark',v => [.8,sway(v)])
+  }
+  return m.build()
+}
+
 // ---------- material ----------
 
 function treeShader(s) {
@@ -598,8 +618,21 @@ reflectedLight.indirectSpecular *= .3;
 const KINDS = [
   {H:20,R:3.4,make:conifer,color:'#ffffff',lean:.035,trans:.3},
   {H:14,R:2.3,make:aspen,color:'#ffffff',lean:.06,trans:1},
-  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7}
+  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7},
+  {H:16,R:2.6,make:snag,color:new T.Color(2,2,2.1),lean:.05,trans:0}
 ]
+const SNAG = 3
+
+// Aspen clones share one leaf color, so slopes read as a patchwork of groves from lime to gold.
+const GROVES = [[.5,1,1.05],[.62,1.12,1.15],[.8,1.1,1.1],[1,1.02,.95],[1.06,.94,.8],[1.1,.84,.6],[.2,.58,.9]]
+const groveTint = (x,z) => {
+  const c = rng(Math.floor((x+18*Math.sin(z/41))/52)*7919^Math.floor((z+18*Math.sin(x/37))/52)*104729)
+  c()
+  const v = c()
+  return GROVES[v < .05 ? 6 : Math.min(5,(v-.05)/.95*6|0)]
+}
+// Standing dead conifers thicken from the Empire Pass climb to the summit.
+const deadShare = y => .025+.05*smooth(2380,2650,y)
 
 export function forest() {
   const atlas = paintAtlas()
@@ -695,30 +728,41 @@ export function forest() {
   const tints = [
     (r,t,o) => {
       const b = .8+r()*.4, h = r()-.5
-      if (r() < .025) return [2.1*b,1.05*b,.7*b]
+      if (r() < deadShare(t.y)) return [8*b,2.2*b,1.3*b]
       o[0] = b*(1-.12*h); o[1] = b*(1+.03*h); o[2] = b*(1+.16*h)
       return o
     },
     (r,t,o) => {
-      const c = rng(Math.floor(t.x/38)*7919^Math.floor(t.z/38)*104729), y = c()-.5, b = .88+.22*c()+.12*r()
-      o[0] = b*(1+.16*y); o[1] = b*(1+.03*y); o[2] = b*(1-.2*y)
+      const g = groveTint(t.x,t.z), b = .9+.2*r(), j = (r()-.5)*.08
+      o[0] = b*g[0]*(1+j); o[1] = b*g[1]; o[2] = b*g[2]*(1-j)
       return o
     },
     (r,t,o) => {
-      const b = .8+r()*.35, maple = r() < .2
-      o[0] = b*(maple ? 1.12 : 1); o[1] = b*(maple ? 1.08 : 1); o[2] = b*(maple ? .8 : .95)
+      const b = .8+r()*.35, q = r()
+      // Maple turns scarlet, most oak runs orange to rust, a few clumps are still olive.
+      const c = q < .2 ? [1.15,.55,.7] : q < .55 ? [1,1,1] : q < .8 ? [.82,.78,.72] : q < .92 ? [1.05,.72,.6] : [.3,1.1,1.6]
+      o[0] = b*c[0]; o[1] = b*c[1]; o[2] = b*c[2]
+      return o
+    },
+    (r,t,o) => {
+      o[0] = o[1] = o[2] = .85+r()*.3
       return o
     }
   ]
   const tint = [0,0,0]
+  const kindOf = t => {
+    const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0
+    if (kind) return kind
+    return rng((t.seed|0)^0x5bd1e995)() < deadShare(t.y)*.9 ? SNAG : 0
+  }
   return {
     group,
     set(list) {
-      const counts = [0,0,0]
-      for (const t of list) counts[t.kind === 1 || t.kind === 2 ? t.kind : 0]++
+      const counts = KINDS.map(() => 0)
+      for (const t of list) counts[kindOf(t)]++
       kinds.forEach((k,i) => { grow(k,counts[i]); k.n = 0 })
       for (const t of list) {
-        const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0, k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
+        const kind = kindOf(t), k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
         const {H,R:Rc,lean} = k.spec, l = r()*lean, la = r()*TAU
         e.set(Math.cos(la)*l,r()*TAU,Math.sin(la)*l,'ZXY')
         q.setFromEuler(e)

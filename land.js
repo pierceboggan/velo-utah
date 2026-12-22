@@ -3,6 +3,7 @@ import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
 import {roadside} from './roadside.js'
+import {halfRoad,roadHalfWidth,roadWear} from './road-profile.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -15,7 +16,25 @@ export const hasLand = files.size>0
 const size = 420, step = 1.25, verts = Math.round(size/step)+1
 export const landRadius = size/2-10
 const coverRadius = 70, treeReach = 210, maxTrees = 5000
-const halfRoad = 3.4
+
+function asphalt(ctx,base,spread) {
+  const image = ctx.createImageData(256,512)
+  for (let i=0;i<image.data.length;i+=4) {
+    const n = Math.random(), speck = Math.random()<.03 ? 40 : 0
+    const v = base+spread*n+speck
+    image.data.set([v,v,v*1.02,255],i)
+  }
+  ctx.putImageData(image,0,0)
+}
+
+function canvasMap(canvas) {
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.wrapS = T.ClampToEdgeWrapping
+  map.wrapT = T.RepeatWrapping
+  map.anisotropy = 16
+  return map
+}
 
 async function fetchTile(url,signal) {
   const response = await fetch(url,{signal})
@@ -29,13 +48,7 @@ function roadTexture() {
   canvas.width = 256
   canvas.height = 512
   const ctx = canvas.getContext('2d')
-  const image = ctx.createImageData(256,512)
-  for (let i=0;i<image.data.length;i+=4) {
-    const n = Math.random(), speck = Math.random()<.03 ? 40 : 0
-    const v = 62+26*n+speck
-    image.data.set([v,v,v*1.02,255],i)
-  }
-  ctx.putImageData(image,0,0)
+  asphalt(ctx,62,26)
   // Across: u 0..1 spans the full pavement; along: v repeats every 12 m.
   ctx.globalAlpha = .9
   ctx.fillStyle = '#e8e2cf'
@@ -44,19 +57,47 @@ function roadTexture() {
   ctx.fillStyle = '#d9a72a'
   ctx.fillRect(123,0,4,512)
   ctx.fillRect(130,0,4,512)
-  ctx.globalAlpha = .35
+  ctx.globalAlpha = .225
   ctx.fillStyle = '#17181a'
   for (let i=0;i<40;i++) {
     ctx.beginPath()
     ctx.ellipse(40+Math.random()*176,Math.random()*512,4+Math.random()*30,1+Math.random()*3,Math.random()*.4-.2,0,7)
     ctx.fill()
   }
-  const map = new T.CanvasTexture(canvas)
-  map.colorSpace = T.SRGBColorSpace
-  map.wrapS = T.ClampToEdgeWrapping
-  map.wrapT = T.RepeatWrapping
-  map.anisotropy = 16
-  return map
+  return canvasMap(canvas)
+}
+
+// Old, oxidized chip-seal: lighter grey, tar-sealed cracks and patches, no paint.
+function wornRoadTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 512
+  const ctx = canvas.getContext('2d')
+  asphalt(ctx,80,26)
+  ctx.globalAlpha = .08
+  for (let i=0;i<26;i++) {
+    ctx.fillStyle = Math.random()<.5 ? '#3a3b3d' : '#c4beb2'
+    ctx.beginPath()
+    ctx.ellipse(Math.random()*256,Math.random()*512,10+Math.random()*50,6+Math.random()*30,Math.random(),0,7)
+    ctx.fill()
+  }
+  ctx.globalAlpha = .7
+  ctx.strokeStyle = '#2b2c2e'
+  ctx.lineCap = 'round'
+  for (let i=0;i<12;i++) {
+    let x = 20+Math.random()*216, y = Math.random()*512
+    ctx.lineWidth = 1+Math.random()*1.5
+    ctx.beginPath()
+    ctx.moveTo(x,y)
+    const across = Math.random()<.4
+    for (let j=0;j<8;j++) {
+      x += across ? 8+Math.random()*10 : Math.random()*10-5
+      y += across ? Math.random()*8-4 : 8+Math.random()*14
+      ctx.lineTo(x,y)
+    }
+    ctx.stroke()
+  }
+  return canvasMap(canvas)
 }
 
 // Hide fragments inside (or outside) a dithered ring around the rider so two terrains hand over cleanly.
@@ -144,6 +185,18 @@ export function land(invalidate,fallback) {
 
   const roadMaterial = new T.MeshStandardMaterial({map:roadTexture(),roughness:.92,metalness:0,
     polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
+  const worn = {value:wornRoadTexture()}
+  roadMaterial.onBeforeCompile = shader => {
+    shader.uniforms.wornMap = worn
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>','#include <common>\nattribute float wear;\nvarying float vWear;')
+      .replace('#include <uv_vertex>','#include <uv_vertex>\nvWear = wear;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform sampler2D wornMap;\nvarying float vWear;')
+      .replace('#include <map_fragment>',`
+diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
+  }
+  roadMaterial.userData.cacheKey = 'road-wear'
   ringFade(roadMaterial,uniforms,true)
   let road
   const woods = forest(), scatter = cover()
@@ -162,7 +215,7 @@ export function land(invalidate,fallback) {
       if (!grid.has(key)) grid.set(key,[])
       grid.get(key).push(a,b)
     }
-    return (x,z) => {
+    const measure = (x,z) => {
       let best = Infinity
       const bx = Math.floor(x/bucket), bz = Math.floor(z/bucket)
       for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) {
@@ -172,11 +225,16 @@ export function land(invalidate,fallback) {
           const a = list[k], b = list[k+1]
           const ex = b.x-a.x, ez = b.z-a.z
           const t = Math.max(0,Math.min(1,((x-a.x)*ex+(z-a.z)*ez)/(ex*ex+ez*ez||1)))
-          best = Math.min(best,Math.hypot(a.x+ex*t-x,a.z+ez*t-z))
+          const d = Math.hypot(a.x+ex*t-x,a.z+ez*t-z)
+          if (d<best) {
+            best = d
+            measure.y = a.y+(b.y-a.y)*t
+          }
         }
       }
       return best
     }
+    return measure
   }
 
   function rebuild(d) {
@@ -196,11 +254,11 @@ export function land(invalidate,fallback) {
       positions[3*k+1] = h
       positions[3*k+2] = z
       mask[k] = sample(mx,my,'mask') ?? 0
-      const r = distance(x,z)
-      roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
-      cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
+      const r = distance(x,z), half = distance.y===undefined ? halfRoad : roadHalfWidth(distance.y)
+      roadAttr[k] = 1-T.MathUtils.smoothstep(r,half,half+3)
+      cutAttr[k] = 1-T.MathUtils.smoothstep(r,half+3,half+18)
       // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
-      positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
+      positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,half+.3,half+1.5))
     }
     // Spread the vegetation mask so ground under and beside crowns reads as forest floor.
     for (let j=0;j<verts;j++) for (let i=0;i<verts;i++) {
@@ -224,7 +282,7 @@ export function land(invalidate,fallback) {
     // Pavement ribbon draped across the true lidar cross-slope.
     road?.geometry.dispose()
     road?.removeFromParent()
-    const ribbon = [], uv = [], idx = []
+    const ribbon = [], uv = [], wear = [], idx = []
     const across = [-1,-.5,0,.5,1]
     const first = Math.max(0,d-size*.6), last = Math.min(track.length,d+size*.6)
     let rows = 0, along = 0, previous
@@ -233,10 +291,12 @@ export function land(invalidate,fallback) {
       const side = new T.Vector3(a.z-b.z,0,b.x-a.x).normalize()
       if (previous) along += Math.hypot(p.x-previous.x,p.z-previous.z)
       previous = p
+      const half = roadHalfWidth(p.y), worn = roadWear(p.y)
       for (const u of across) {
-        const x = p.x+side.x*u*halfRoad, z = p.z+side.z*u*halfRoad
+        const x = p.x+side.x*u*half, z = p.z+side.z*u*half
         ribbon.push(x,(ground(x,z) ?? fallback(x,z) ?? p.y)+.05,z)
         uv.push((u+1)/2,along/12)
+        wear.push(worn)
       }
       if (rows) for (let i=0;i<across.length-1;i++) {
         const c = rows*across.length+i, p0 = c-across.length
@@ -248,6 +308,7 @@ export function land(invalidate,fallback) {
     const roadGeometry = new T.BufferGeometry()
     roadGeometry.setAttribute('position',new T.Float32BufferAttribute(ribbon,3))
     roadGeometry.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+    roadGeometry.setAttribute('wear',new T.Float32BufferAttribute(wear,1))
     roadGeometry.setIndex(idx)
     roadGeometry.computeVertexNormals()
     road = new T.Mesh(roadGeometry,roadMaterial)

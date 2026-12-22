@@ -1,7 +1,7 @@
 import {routes,course,readGPX,advance} from './ride.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
-import {presets} from './sky.js'
+import {presets,defaultLighting} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
@@ -335,7 +335,7 @@ function cinema(enabled) {
 }
 $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
 for (const {name,label} of presets) $('lighting').add(new Option(label,name))
-$('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
+$('lighting').value = localStorage.getItem('velo-utah:lighting') ?? defaultLighting
 $('lighting').onchange = () => draw.lighting($('lighting').value)
 $('mapsKey').value = googleKey()
 $('mapsKey').onchange = () => {

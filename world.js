@@ -3,7 +3,7 @@ import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
 import {photoreal} from './photoreal.js'
 import {land, ringFade} from './land.js'
-import {atmosphere} from './sky.js'
+import {atmosphere,defaultLighting} from './sky.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
 const geoid = -17
@@ -401,7 +401,7 @@ export function world(canvas) {
   renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
-  sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
+  sky.set(localStorage.getItem('velo-utah:lighting') ?? defaultLighting)
   const rider = cyclist()
   const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
   scene.add(rider.body,pace.body,past.body)

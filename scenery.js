@@ -73,7 +73,12 @@ function terrainMaterial(texture,light) {
       .replace('#include <common>','#include <common>\nvarying vec3 terrainNormal;\nuniform vec3 terrainLight;')
       .replace('#include <map_fragment>',`#include <map_fragment>
         float slopeLight = dot(normalize(terrainNormal),terrainLight)-terrainLight.y;
-        diffuseColor.rgb *= 1.0+clamp(slopeLight*.40,-.26,.24);`)
+        diffuseColor.rgb *= 1.0+clamp(slopeLight*.40,-.26,.24);
+        // Summer aerial photos regraded to September: sunlit green meadow cures to ochre and olive,
+        // while dark conifer stands keep their color.
+        float seasonL = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+        float seasonG = smoothstep(0.,.035,diffuseColor.g-max(diffuseColor.r,diffuseColor.b))*smoothstep(.03,.08,seasonL);
+        diffuseColor.rgb = mix(diffuseColor.rgb,seasonL*vec3(1.3,1.,.55),seasonG*.7);`)
   }
   return material
 }
