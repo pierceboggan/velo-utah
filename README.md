@@ -37,6 +37,8 @@ installs the app shell for offline use. After installation, the app saves
 scenery tiles as you ride online. To warm up the scenery at the start of a
 route, reload online after installation and wait for the detailed scenery to
 appear. Unvisited areas can still be ridden offline with simpler scenery.
+You can open the garage, import a workout, or export a FIT file for the first
+time while offline once the app shell is installed.
 Run `npm start` again and close and reopen app windows to pick up a new build.
 Cached tiles with unchanged filenames carry over to the new build.
 

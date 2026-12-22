@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
-import {photoreal} from './photoreal.js'
+import {googleKey} from './google-maps-key.js'
 import {land, ringFade} from './land.js'
 import {atmosphere,defaultLighting} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
@@ -449,8 +449,13 @@ export function world(canvas,onError) {
     warmUntil = performance.now()+5000
     redraw = true
   }
-  const real = photoreal(camera,renderer,() => { redraw = true })
-  if (real) scene.add(real.group)
+  let real
+  const key = googleKey()
+  if (key) import('./photoreal.js').then(({photoreal}) => {
+    real = photoreal(key,camera,renderer,() => { redraw = true })
+    scene.add(real.group)
+    redraw = true
+  }).catch(error => onError(`Photorealistic scenery is unavailable: ${error.message}`))
   const credits = document.getElementById('credits')
   function resize() {
     camera.aspect = canvas.clientWidth/canvas.clientHeight
