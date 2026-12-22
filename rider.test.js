@@ -47,3 +47,19 @@ test('saved appearance switches visible meshes and their materials without rebui
   rider.quality(qualities.high)
   assert.ok(triangles() > medium)
 })
+
+test('cornering banks the bike and translucent companion riders do not cast shadows', () => {
+  const rider = createRider()
+  rider.pose(0,0,0,0,0,0,0)
+  const bike = rider.body.children[0]
+  near(bike.rotation.z,0)
+  rider.pose(0,0,0,0,.5,0,8)
+  assert.ok(bike.rotation.z < 0)
+  const companion = createRider({opacity:.52})
+  let transparentMesh
+  companion.body.traverse(part => {
+    if (part.isMesh && part.material.opacity < 1) transparentMesh = part
+  })
+  assert.ok(transparentMesh)
+  assert.equal(transparentMesh.castShadow,false)
+})

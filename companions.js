@@ -1,5 +1,17 @@
 import {advance} from './ride.js'
 
+export function draftStrength(gapMeters) {
+  if (!Number.isFinite(gapMeters) || gapMeters <= .8 || gapMeters >= 14) return 0
+  const fadeIn = Math.min((gapMeters-.8)/1.2,1)
+  return fadeIn*Math.max(0,1-Math.max(0,gapMeters-2)/12)
+}
+
+export function paceFormationOffset(gapMeters) {
+  const progress = Number.isFinite(gapMeters) ? Math.min(Math.max(gapMeters/3,0),1) : 0
+  const smooth = progress*progress*(3-2*progress)
+  return .65+.9*smooth
+}
+
 export function traceDistance(samples, elapsedSeconds) {
   if (elapsedSeconds <= samples[0].elapsedSeconds) return samples[0].distanceMeters
   const last = samples.at(-1)
