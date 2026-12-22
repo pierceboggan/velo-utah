@@ -1,11 +1,13 @@
 import guardsman from './guardsman.json' with {type:'json'}
 import kamas from './kamas.json' with {type:'json'}
+import parkCity from './park-city.json' with {type:'json'}
 
 const empire = guardsman.slice(0,287)
 export const routes = [
   {name:'Guardsman Pass', points:guardsman, summit:true},
   {name:'Empire Pass', points:empire, summit:true},
-  {name:'Kamas Loop', points:kamas}
+  {name:'Kamas Loop', points:kamas},
+  {name:'Park City Town Loop', points:parkCity, source:'USGS 3DEP'}
 ]
 
 export function readGPX(text) {

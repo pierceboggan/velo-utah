@@ -408,12 +408,14 @@ test('climb previews and remaining values survive an offline reload', async ({pa
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+  for (const name of ['Empire Pass','Kamas Loop','Park City Town Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await expect(page.getByRole('button',{name:new RegExp(name)})).toContainText('Steepest 100 m:')
     await page.getByRole('button',{name:new RegExp(name)}).click()
     await expect(page.locator('#routePreview')).toContainText('Steepest 100 m:')
-    await expect(page.locator('#remainingLabel')).toHaveText(name === 'Kamas Loop' ? 'Route distance left' : 'To summit')
+    if (name === 'Park City Town Loop')
+      await expect(page.locator('#source')).toHaveText('USGS 3DEP · © OpenStreetMap contributors')
+    await expect(page.locator('#remainingLabel')).toHaveText(name.endsWith('Loop') ? 'Route distance left' : 'To summit')
     await expect(page.locator('#gainRemaining')).toHaveText(/[\d,]+/)
   }
 })
@@ -600,7 +602,7 @@ test('all bundled routes work offline without cached scenery tiles', async ({pag
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#scene')).toHaveAttribute('data-scenery','procedural')
-  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+  for (const name of ['Empire Pass','Kamas Loop','Park City Town Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
     await expect(page.locator('#name')).toHaveText(name)

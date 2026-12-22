@@ -222,7 +222,7 @@ function select(route, imported, restoring = false) {
   $('pastEnabled').checked = false
   refreshTrace()
   text('name',route.name)
-  text('source',imported ? 'GPX track' : 'BRouter · © OpenStreetMap contributors')
+  text('source',imported ? 'GPX track' : `${route.source ?? 'BRouter'} · © OpenStreetMap contributors`)
   text('routePreview',previewText(track))
   text('remainingLabel',route.summit && !imported ? 'To summit' : 'Route distance left')
   text('gainRemainingLabel',route.summit && !imported ? 'Gain to summit' : 'Route gain left')
@@ -649,9 +649,9 @@ try {
         lastSample.distanceMeters > restoredTrack.length || !Number.isFinite(lastSample.elapsedSeconds) ||
         lastSample.elapsedSeconds < 0 || !Array.isArray(savedRide.events))
       throw Error('Saved ride checkpoint is invalid.')
-    const summit = !savedRide.imported && routes.some(route =>
-      route.summit && routeKeyForPoints(route.points) === savedRide.routeKey)
-    select({name:savedRide.routeName,points:savedRide.points,summit},savedRide.imported ? restoredTrack : undefined,true)
+    const bundled = !savedRide.imported && routes.find(route => routeKeyForPoints(route.points) === savedRide.routeKey)
+    select({name:savedRide.routeName,points:savedRide.points,summit:bundled?.summit,source:bundled?.source},
+      savedRide.imported ? restoredTrack : undefined,true)
     ride = {distance:lastSample.distanceMeters,time:lastSample.elapsedSeconds,speed:0}
     activity = savedRide
     if (activity.events.at(-1)?.type === 'start') {

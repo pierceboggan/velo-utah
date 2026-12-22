@@ -4,7 +4,8 @@ import {tileBounds, tileKey, tileSize} from '../scenery-grid.js'
 
 const service = 'https://services1.arcgis.com/99lidPhWCzftIe9K/ArcGIS/rest/services/Buildings/FeatureServer/0/query'
 const tiles = new Map(), corridors = []
-for (const {points} of [routes[0],routes[2]]) {
+// Empire Pass is a prefix of Guardsman Pass.
+for (const {points} of routes.filter(route => route.name!=='Empire Pass')) {
   const track = course(points), [lon,lat] = points[0]
   const scale = track.project(lon+1,lat).x
   const corridor = []
