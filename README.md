@@ -33,9 +33,12 @@ npm start
 
 Open `http://localhost:4173`, then choose **Install Velo Utah** in the browser's
 app menu. No account, API key, or backend is required. The first production load
-caches the app for offline use. Keep the page open until the service worker has
-installed before disconnecting. Run `npm start` again and close and reopen app
-windows to pick up a new build.
+installs the app shell for offline use. After installation, the app saves
+scenery tiles as you ride online. To warm up the scenery at the start of a
+route, reload online after installation and wait for the detailed scenery to
+appear. Unvisited areas can still be ridden offline with simpler scenery.
+Run `npm start` again and close and reopen app windows to pick up a new build.
+Cached tiles with unchanged filenames carry over to the new build.
 
 ## Ride
 
@@ -195,8 +198,8 @@ the wider landscape, and slope lighting follows the selected sky preset.
 Beyond the lidar corridor, a mask derived from NAIP near-infrared imagery
 places batches of distant trees and occasional rocks on steep, exposed ground.
 These silhouettes estimate cover and shape; the mask does not identify
-individual trees, species, or boulders. The outer data adds about 19 MiB to the
-63 MiB cached on the first online load for offline riding.
+individual trees, species, or boulders. The app downloads these tiles as needed
+and reuses saved copies during offline rides.
 
 To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`,
 `node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`

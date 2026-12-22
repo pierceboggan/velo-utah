@@ -594,10 +594,9 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
 })
 
 test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
-  test.setTimeout(180000)
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready
-  })
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
+  await page.reload()
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
