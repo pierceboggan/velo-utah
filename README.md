@@ -130,11 +130,12 @@ Reference pixels describe a
 vegetation community, so the resulting agreement measures stand composition rather
 than individual-tree accuracy. There are no independent scrub labels in this sample.
 
-Ground cover, materials, and lighting are generated. The default look matches a clear
-September midday on the climb: aspen groves from lime to gold, red and orange oak and
-maple scrub, standing dead conifers, cured tan grass, and a cloudless sky. Pick another
-time of day under Settings → Lighting. The aerial tiles below still render the distant
-landscape, regraded toward late-season color. The road keeps its double yellow and white
+Ground cover, materials, and lighting are generated. The default Clear midday lighting
+with the Peak fall season matches a September midday on the climb: aspen groves from
+lime to gold, red and orange oak and maple scrub, standing dead conifers, cured tan
+grass, and a cloudless sky. Pick the season and time of day under Settings. The aerial
+tiles below still render the distant landscape, and the season's dry grade cures their
+meadows toward ochre. The road keeps its double yellow and white
 edge lines up to the Empire Pass lodges, then narrows to unmarked, worn asphalt.
 
 Snow poles, some guardrails, timber chevrons on tight bends, curve warning signs, and
