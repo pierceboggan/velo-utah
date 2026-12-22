@@ -15,10 +15,12 @@ test('capture retains relevant tags, geometry and unique OSM IDs',() => {
   const sign = {type:'node',id:10,lon:12,lat:5,tags:{traffic_sign:'US:W1-2'}}
   const road = {type:'way',id:11,tags:{highway:'secondary',lanes:'2',width:'7',surface:'asphalt',bridge:'yes'},
     geometry:[{lon:0,lat:0},{lon:10,lat:0}]}
-  const result = normalizeRoadside([rail,sign,road,rail])
-  assert.equal(result.length,3)
+  const highway = {...road,id:12,tags:{highway:'primary',ref:'SR 224'}}
+  const result = normalizeRoadside([rail,sign,road,highway,rail])
+  assert.equal(result.length,4)
   assert.deepEqual(result.find(x => x.type==='way' && x.id===10).tags,{barrier:'guard_rail',name:'Rail'})
   assert.deepEqual(result.find(x => x.id===11).kinds,['road'])
+  assert.equal(result.find(x => x.id===12).tags.ref,'SR 224')
   assert.throws(() => normalizeRoadside([{type:'node',id:4,lat:0,tags:{traffic_sign:'yes'}}]),/Invalid OSM geometry/)
 })
 
@@ -52,6 +54,35 @@ test('mapped features are clipped to the window and require lidar heights',() =>
   assert.equal(mapped.signs.length,1)
   assert.equal(mapped.signs[0].y,100)
   assert.ok(mapped.rails.every(rail => rail.mapped))
+})
+
+test('capture keeps chairlifts and power lines, and placement maps them',() => {
+  const features = normalizeRoadside([
+    {type:'way',id:30,tags:{aerialway:'chair_lift',name:'Ruby Express'},geometry:[{lon:0,lat:-20},{lon:0,lat:20}]},
+    {type:'way',id:31,tags:{power:'minor_line'},geometry:[{lon:5,lat:-20},{lon:5,lat:20}]},
+    {type:'node',id:32,lon:5,lat:-20,tags:{power:'pole'}},
+    {type:'node',id:33,lon:9,lat:3,tags:{power:'pole'}},
+    {type:'way',id:34,tags:{aerialway:'magic_carpet'},geometry:[{lon:0,lat:0},{lon:1,lat:0}]}
+  ])
+  assert.deepEqual(features.map(f => f.kinds),[['power'],['power'],['aerialway'],['power']])
+  const mapped = mappedRoadside(features,track,{x:5,z:0},30,() => 100)
+  assert.deepEqual(mapped.lines.map(l => l.kind).sort(),['aerialway','power'])
+  assert.deepEqual(mapped.poles.map(p => [p.x,p.z]),[[9,3]])
+})
+
+test('tight bends get chevrons on the outside and one warning sign ahead',() => {
+  const radius = 30, turn = 80
+  const at = d => d<turn ? {x:0,y:2400,z:-d}
+    : {x:radius-radius*Math.cos((d-turn)/radius),y:2400,z:-turn-radius*Math.sin((d-turn)/radius)}
+  const bend = {length:200,at}
+  const {signs,fence} = inferredRoadside(bend,100,100,() => 0,[])
+  const chevrons = signs.filter(s => s.kind === 'chevron'), warnings = signs.filter(s => s.kind === 'curve')
+  assert.ok(chevrons.length>3)
+  assert.ok(chevrons.every(s => Math.hypot(s.x-radius,s.z+turn)>radius))
+  assert.equal(warnings.length,1)
+  assert.equal(fence.length,0)
+  const summit = {length:200,at:d => ({...at(d),y:2950})}
+  assert.equal(inferredRoadside(summit,100,100,() => 0,[]).signs.filter(s => s.kind === 'chevron').length,0)
 })
 
 test('inference requires sustained drop-offs and suppresses mapped overlap',() => {

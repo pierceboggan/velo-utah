@@ -67,9 +67,20 @@ ride companion requires the ride-recording integration; when connected, it
 replays the last completed effort on the same route. Companions run offline,
 pause with your ride, and do not affect your speed or trainer resistance.
 
+**Ride audio** starts when you select **Start ride** or **Resume**. In Settings
+you can change the master volume, shift the mix between bike and ambience, or
+mute it. These choices are saved in your browser. Wind builds with speed, the
+freehub ticks while coasting, and the chain follows cadence. The tire sound uses
+mapped surfaces with a chip-seal profile on upper Guardsman Pass Road. Nearby
+aspen and conifers rustle from their side of the road where crown data is
+available. Lighting and elevation shape the bird calls, and passing traffic
+briefly lowers the background mix near mapped highway corridors. All sound is
+synthesized in the browser with Web Audio and works offline.
+
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
-data in `roadside.json`, are available under
+The adapted road data in `guardsman.json` and `kamas.json`, the roadside
+data in `roadside.json`, and the simplified highway centerlines in
+`ride-audio-highways.json` are available under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 For a specific ride anywhere, import a GPX with a single continuous track and
@@ -82,8 +93,16 @@ where available. Use this for indoor riding only.
 
 ### Scenery sources
 
-Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
-and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
+Open **Devices → Ride setup → Season** to switch between summer, early fall,
+peak fall, early snow, and winter while riding. Auto follows the date in Park
+City. The choice is saved in this browser. Bundled lidar and aerial scenery
+change with the season; Google's photoreal tiles keep their original capture.
+Lighting still controls the time of day. Turn on **Seasonal weather** for
+summer thunderheads at midday and light snow at snowy elevations. Low quality
+keeps the clouds and skips snow particles.
+
+USGS 3DEP lidar covers the full centerlines of Guardsman Pass, Empire Pass, and
+Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
 each tree sits at a real lidar crown, with its measured height and crown width. The
 2023 Forest Service collection supplies classified vegetation. It informs the conifer,
 aspen, and scrub render groups through vertical and radial crown profiles and return
@@ -95,12 +114,26 @@ as a diagnostic. Near conifers have branch
 whorls and crossed sprays; the distant trees use the same simplified mesh as before.
 [See the close-up comparison from below.](docs/conifer-comparison.jpg)
 
-Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS. This
-downloads a large set of LAZ files and decodes the 2023 nodes twice. Set `LIDAR_CACHE`
+Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS and
+[The National Map](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/UT_StatewideNCentral_2020_A20/UT_StatewideNCentral_2_2020/).
+The Kamas gap uses classified LAS 1.4 returns from the 2020 Northern & Central Utah
+QL1 Block 2 work unit (`UT_StatewideNCentral_2_2020`). Its horizontal CRS is
+NAD83(2011) / UTM zone 12N (EPSG:6341), and its elevations are NAVD88 meters
+(EPSG:5703, GEOID12B). Class 2 supplies bare earth; the capture uses raised
+unclassified returns for canopy and excludes water, buildings, and noise.
+Block 2 fills the Kamas Loop's remaining 1,830 corridor tiles and adds 11.35 MiB
+to the bundled lidar.
+
+The full rebuild downloads a large set of LAZ files and decodes the 2023 nodes
+twice. Set `LIDAR_CACHE`
 to a local scratch directory to reuse the LAZ downloads across passes and runs.
 Set `LIDAR_OUTPUT` to a new directory to stage a capture without touching the bundled
 tiles. By default the script stages every tile first and keeps the existing data if
 the new set is missing any previously bundled tile. Tile format is unchanged.
+For a gap-only capture, run `node scripts/capture-lidar.js --kamas-only` with
+`LIDAR_OUTPUT` set. It stages only Kamas corridor tiles missing from the bundle.
+To use a local copy of the 2020 files, set `KAMAS_LIDAR_CACHE` to a directory
+containing `UT_StatewideNCentral_2_2020.vpc` and the selected `.laz` files.
 
 For a stand-level check, run `node scripts/compare-lidar-stands.js <tile-directory> evaluation`.
 The fixed, separate `calibration` and `evaluation` sites use the
@@ -111,15 +144,22 @@ Reference pixels describe a
 vegetation community, so the resulting agreement measures stand composition rather
 than individual-tree accuracy. There are no independent scrub labels in this sample.
 
-Ground cover, materials, and lighting are generated. Pick the time of day under
-Settings → Lighting. The aerial tiles below still render the distant landscape.
+Ground cover, materials, and lighting are generated. The default Clear midday lighting
+with the Peak fall season matches a September midday on the climb: aspen groves from
+lime to gold, red and orange oak and maple scrub, standing dead conifers, cured tan
+grass, and a cloudless sky. Pick the season and time of day under Settings. The aerial
+tiles below still render the distant landscape, and the season's dry grade cures their
+meadows toward ochre. The road keeps its double yellow and white
+edge lines up to the Empire Pass lodges, then narrows to unmarked, worn asphalt.
 
-Snow poles and some guardrails are approximated from the route and lidar terrain;
-they are not a survey of road safety features. Steep slopes near the road use a
-rock material. To refresh the bundled data, run `node scripts/capture-roadside.js`.
+Snow poles, some guardrails, timber chevrons on tight bends, curve warning signs, and
+the summit rockfall fence are approximated from the route and lidar terrain; they are
+not a survey of road safety features. Steep cuts near the road alternate between dirt
+banks and rock. To refresh the bundled data, run `node scripts/capture-roadside.js`.
 It queries the OpenStreetMap map API for mapped guardrails, traffic signs, road
-tags, bridges and culverts near the built-in routes. The app uses the bundled
-`roadside.json` offline and renders roadside details where lidar is available.
+tags, bridges, culverts, chairlifts and power lines near the built-in routes. The app
+uses the bundled `roadside.json` offline and renders roadside details where lidar is
+available.
 
 Lidar requests prioritize the rider's current window and prefetch up to 800 m
 along the route, with four requests at a time and at most 256 retained tiles.
@@ -182,8 +222,51 @@ readings; manual cadence and power are not sensor readings. Storage limits or
 browser storage errors appear on screen. Clearing browser data removes saved
 rides.
 
+### Workouts
+
+Choose **Workout** on any route, enter your FTP in watts, and select the starter
+session or import a `.zwo` file. The file stays on your device and import works
+offline. The target and step countdown follow active ride time; pauses, hidden
+tabs, and missing trainer power stop the clock. Selecting a workout starts it
+at the current ride time. Changing routes or riding again restarts the selected
+workout. A route can finish before the workout. Free ride has no power target.
+Targets are on-screen guidance only; grade-based trainer control is unchanged.
+
+The supported ZWO subset is cycling (`sportType` bike or omitted), with one
+`workout` containing these steps:
+
+| Step | Required attributes |
+| --- | --- |
+| `Warmup`, `Cooldown`, `Ramp` | `Duration`, `PowerLow`, `PowerHigh` |
+| `SteadyState` | `Duration`, `Power` |
+| `IntervalsT` | `Repeat`, `OnDuration`, `OffDuration`, `OnPower`, `OffPower` |
+| `FreeRide` | `Duration` |
+
+Durations are positive seconds and powers are FTP multipliers from 0 to 10.
+Ramps interpolate from `PowerLow` to `PowerHigh`, including descending ramps.
+Repeats alternate work and recovery, ending with recovery. The maximum workout
+length is 24 hours and the maximum is 10,000 expanded steps. Supported metadata
+is `author`, `name`, `description`, `sportType`, and `tags`. Other steps,
+attributes, nested step content such as text events, and invalid values are
+rejected with an error.
+
+Workout selection and elapsed time are currently in memory and are not restored
+with a saved ride. A future recorder integration can restore the selected
+normalized workout (`name`, `steps`, `total`) and its elapsed active seconds,
+then set the workout's start offset to restored ride time minus workout elapsed
+time. FTP must also be restored with the ride.
+
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
+
+Open **Garage** to pause and preview a new bike and kit. **Save look** applies
+the selection to both chase views and stores it in this browser for offline
+rides. **Cancel** or **Esc** discards the preview. **Reset to defaults** previews
+the original look; save it to keep it. Missing or malformed saved data uses the
+defaults; individual invalid options fall back without clearing valid ones.
+The choices are cosmetic and leave rider weight, ride physics, and trainer
+settings unchanged. Trainer cadence moves the pedals when a fresh reading is
+available; manual power uses an estimated cadence.
 
 ## Bluetooth
 
@@ -265,9 +348,10 @@ reproducing a hardware-specific Edge crash still requires that browser and GPU.
 | --- | --- |
 | `app.js` | Ride lifecycle, controls, telemetry, and sensor freshness |
 | `ride.js` | Bundled routes, GPX parsing, route sampling, and power-based physics |
+| `workout.js` | ZWO subset parsing and active-time workout targets |
 | `climb.js` | Sampled route previews and remaining distance and elevation gain |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
-| `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
+| `world.js`, `rider.js` | Three.js ride scene, cyclist and bike model, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
 | `landscape-grid.js`, `landscape-detail.js` | Outer terrain coverage and distant vegetation and rock silhouettes |
 | `land.js`, `roadside*.js` | Lidar terrain and roadside detail placement |

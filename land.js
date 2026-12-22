@@ -4,6 +4,7 @@ import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
 import {tileStream} from './lidar-stream.js'
 import {roadside} from './roadside.js'
+import {halfRoad,roadHalfWidth,roadWear} from './road-profile.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -14,7 +15,6 @@ export const hasLand = files.size>0
 
 // Rider-centred terrain window; it fades out into the aerial-photo tiles beyond.
 const step = 1.25, coverRadius = 70
-const halfRoad = 3.4
 
 async function fetchTile(url,signal) {
   const response = await fetch(url,{signal})
@@ -23,18 +23,31 @@ async function fetchTile(url,signal) {
   return decodeTile(new Uint8Array(await new Response(stream).arrayBuffer()))
 }
 
+function asphalt(ctx,base,spread) {
+  const image = ctx.createImageData(256,512)
+  for (let i=0;i<image.data.length;i+=4) {
+    const n = Math.random(), speck = Math.random()<.03 ? 40 : 0
+    const v = base+spread*n+speck
+    image.data.set([v,v,v*1.02,255],i)
+  }
+  ctx.putImageData(image,0,0)
+}
+
+function canvasMap(canvas) {
+  const map = new T.CanvasTexture(canvas)
+  map.colorSpace = T.SRGBColorSpace
+  map.wrapS = T.ClampToEdgeWrapping
+  map.wrapT = T.RepeatWrapping
+  map.anisotropy = 16
+  return map
+}
+
 function roadTexture() {
   const canvas = document.createElement('canvas')
   canvas.width = 256
   canvas.height = 512
   const ctx = canvas.getContext('2d')
-  const image = ctx.createImageData(256,512)
-  for (let i=0;i<image.data.length;i+=4) {
-    const n = Math.random(), speck = Math.random()<.03 ? 40 : 0
-    const v = 62+26*n+speck
-    image.data.set([v,v,v*1.02,255],i)
-  }
-  ctx.putImageData(image,0,0)
+  asphalt(ctx,62,26)
   // Across: u 0..1 spans the full pavement; along: v repeats every 12 m.
   ctx.globalAlpha = .9
   ctx.fillStyle = '#e8e2cf'
@@ -43,19 +56,47 @@ function roadTexture() {
   ctx.fillStyle = '#d9a72a'
   ctx.fillRect(123,0,4,512)
   ctx.fillRect(130,0,4,512)
-  ctx.globalAlpha = .35
+  ctx.globalAlpha = .225
   ctx.fillStyle = '#17181a'
   for (let i=0;i<40;i++) {
     ctx.beginPath()
     ctx.ellipse(40+Math.random()*176,Math.random()*512,4+Math.random()*30,1+Math.random()*3,Math.random()*.4-.2,0,7)
     ctx.fill()
   }
-  const map = new T.CanvasTexture(canvas)
-  map.colorSpace = T.SRGBColorSpace
-  map.wrapS = T.ClampToEdgeWrapping
-  map.wrapT = T.RepeatWrapping
-  map.anisotropy = 16
-  return map
+  return canvasMap(canvas)
+}
+
+// Old, oxidized chip-seal: lighter grey, tar-sealed cracks and patches, no paint.
+function wornRoadTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 512
+  const ctx = canvas.getContext('2d')
+  asphalt(ctx,80,26)
+  ctx.globalAlpha = .08
+  for (let i=0;i<26;i++) {
+    ctx.fillStyle = Math.random()<.5 ? '#3a3b3d' : '#c4beb2'
+    ctx.beginPath()
+    ctx.ellipse(Math.random()*256,Math.random()*512,10+Math.random()*50,6+Math.random()*30,Math.random(),0,7)
+    ctx.fill()
+  }
+  ctx.globalAlpha = .7
+  ctx.strokeStyle = '#2b2c2e'
+  ctx.lineCap = 'round'
+  for (let i=0;i<12;i++) {
+    let x = 20+Math.random()*216, y = Math.random()*512
+    ctx.lineWidth = 1+Math.random()*1.5
+    ctx.beginPath()
+    ctx.moveTo(x,y)
+    const across = Math.random()<.4
+    for (let j=0;j<8;j++) {
+      x += across ? 8+Math.random()*10 : Math.random()*10-5
+      y += across ? Math.random()*8-4 : 8+Math.random()*14
+      ctx.lineTo(x,y)
+    }
+    ctx.stroke()
+  }
+  return canvasMap(canvas)
 }
 
 // Hide fragments inside (or outside) a dithered ring around the rider so two terrains hand over cleanly.
@@ -88,7 +129,7 @@ export function ringFade(material,uniforms,inside) {
   material.needsUpdate = true
 }
 
-export function land(invalidate,fallback,initialQuality,onError) {
+export function land(invalidate,fallback,initialQuality,onError,season) {
   if (!hasLand) return
   const group = new T.Group()
   const uniforms = {ringCenter:{value:new T.Vector2()},ringRadius:{value:0}}
@@ -144,7 +185,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
   const ground = (x,z) => track && groundAt(...toMercator(x,z))
 
   let geometry = new T.BufferGeometry()
-  const material = terrainMaterial()
+  const material = terrainMaterial(season)
   ringFade(material,uniforms,true)
   const terrain = new T.Mesh(geometry,material)
   terrain.frustumCulled = false
@@ -153,10 +194,23 @@ export function land(invalidate,fallback,initialQuality,onError) {
 
   const roadMaterial = new T.MeshStandardMaterial({map:roadTexture(),roughness:.92,metalness:0,
     polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})
+  const worn = {value:wornRoadTexture()}
+  roadMaterial.onBeforeCompile = shader => {
+    shader.uniforms.wornMap = worn
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>','#include <common>\nattribute float wear;\nvarying float vWear;')
+      .replace('#include <uv_vertex>','#include <uv_vertex>\nvWear = wear;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform sampler2D wornMap;\nvarying float vWear;')
+      .replace('#include <map_fragment>',`
+diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
+  }
+  roadMaterial.userData.cacheKey = 'road-wear'
   ringFade(roadMaterial,uniforms,true)
   let road
-  const woods = forest(quality.lod), scatter = cover()
+  const woods = forest(quality.lod,season), scatter = cover(season)
   const roadsideDetails = roadside()
+  let soundTrees = []
   group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
@@ -172,7 +226,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
       if (!grid.has(key)) grid.set(key,[])
       grid.get(key).push(a,b)
     }
-    return (x,z) => {
+    const measure = (x,z) => {
       let best = Infinity
       const bx = Math.floor(x/bucket), bz = Math.floor(z/bucket)
       for (let dz=-1;dz<=1;dz++) for (let dx=-1;dx<=1;dx++) {
@@ -182,11 +236,16 @@ export function land(invalidate,fallback,initialQuality,onError) {
           const a = list[k], b = list[k+1]
           const ex = b.x-a.x, ez = b.z-a.z
           const t = Math.max(0,Math.min(1,((x-a.x)*ex+(z-a.z)*ez)/(ex*ex+ez*ez||1)))
-          best = Math.min(best,Math.hypot(a.x+ex*t-x,a.z+ez*t-z))
+          const gap = Math.hypot(a.x+ex*t-x,a.z+ez*t-z)
+          if (gap<best) {
+            best = gap
+            measure.y = a.y+(b.y-a.y)*t
+          }
         }
       }
       return best
     }
+    return measure
   }
 
   function* prepare(d,center,settings,revision,course,source) {
@@ -212,11 +271,11 @@ export function land(invalidate,fallback,initialQuality,onError) {
         positions[3*k+1] = h
         positions[3*k+2] = z
         mask[k] = sample(mx,my,'mask',source) ?? 0
-        const r = distance(x,z)
-        roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
-        cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
+        const r = distance(x,z), half = distance.y===undefined ? halfRoad : roadHalfWidth(distance.y)
+        roadAttr[k] = 1-T.MathUtils.smoothstep(r,half,half+3)
+        cutAttr[k] = 1-T.MathUtils.smoothstep(r,half+3,half+18)
         // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
-        positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
+        positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,half+.3,half+1.5))
       }
       yield
     }
@@ -226,7 +285,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     const canopyAttr = details.canopy, normals = details.normals
 
     // Pavement ribbon draped across the true lidar cross-slope.
-    const ribbon = [], uv = [], idx = []
+    const ribbon = [], uv = [], wear = [], idx = []
     const across = [-1,-.5,0,.5,1]
     const first = Math.max(0,d-size*.6), last = Math.min(track.length,d+size*.6)
     let rows = 0, along = 0, previous
@@ -235,11 +294,13 @@ export function land(invalidate,fallback,initialQuality,onError) {
       const side = new T.Vector3(a.z-b.z,0,b.x-a.x).normalize()
       if (previous) along += Math.hypot(p.x-previous.x,p.z-previous.z)
       previous = p
+      const half = roadHalfWidth(p.y), worn = roadWear(p.y)
       for (const u of across) {
-        const x = p.x+side.x*u*halfRoad, z = p.z+side.z*u*halfRoad
+        const x = p.x+side.x*u*half, z = p.z+side.z*u*half
         const [mx,my] = toMercator(x,z)
         ribbon.push(x,(groundAt(mx,my,source) ?? fallback(x,z) ?? p.y)+.05,z)
         uv.push((u+1)/2,along/12)
+        wear.push(worn)
       }
       if (rows) for (let i=0;i<across.length-1;i++) {
         const c = rows*across.length+i, p0 = c-across.length
@@ -286,7 +347,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     }
     yield* scatter.build(spots)
     return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,coverage,verts,normals,indices:details.indices,
-      ribbon,uv,idx,trees:trees.slice(0,maxTrees),covered,settings}
+      ribbon,uv,wear,idx,trees:trees.slice(0,maxTrees),soundTrees:trees.filter(tree => tree.far<105),covered,settings}
   }
 
   function commit(next) {
@@ -304,6 +365,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     const roadGeometry = new T.BufferGeometry()
     roadGeometry.setAttribute('position',new T.Float32BufferAttribute(next.ribbon,3))
     roadGeometry.setAttribute('uv',new T.Float32BufferAttribute(next.uv,2))
+    roadGeometry.setAttribute('wear',new T.Float32BufferAttribute(next.wear,1))
     roadGeometry.setIndex(next.idx)
     roadGeometry.computeVertexNormals()
     road?.geometry.dispose()
@@ -313,6 +375,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     group.add(road)
     woods.setLod(next.settings.lod)
     woods.set(next.trees)
+    soundTrees = next.soundTrees
     center = next.center
     coverage = next.coverage
     coverageVerts = next.verts
@@ -332,6 +395,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
       job = undefined
       stream.clear()
       roadsideDetails.clear()
+      soundTrees = []
       track = course
       center = undefined
       appliedQuality = undefined
@@ -377,6 +441,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
   }
 
   return {group,update,ground,uniforms,
+    get soundTrees() { return soundTrees },
     get busy() { return !!job },
     get appliedQuality() { return appliedQuality },
     get radius() { return activeRadius },

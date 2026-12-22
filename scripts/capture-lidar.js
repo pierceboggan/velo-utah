@@ -7,16 +7,22 @@ import {gzipSync} from 'node:zlib'
 import {routes, course} from '../ride.js'
 import {cells, corridor, encodeTile, tileMeters} from '../lidar-grid.js'
 import {dataset,mercator,pointStride} from './lidar-ept.js'
+import {kamasDataset,kamasWorkunit} from './lidar-kamas.js'
 import {addReturn,classifyCrown,crownFeatures,crownProfile,intensityRange} from './lidar-crowns.js'
 
-// The 2023 Forest Service flight classifies vegetation; the 2018 statewide flights fill gaps.
-const sources = ['NV_USFSR4_2_D23','USGS_LPC_UT_FEMAHQ_B2_QL1_2018_LAS_2019','USGS_LPC_UT_Central_QL1_B1_2018_LAS_2019']
+// Keep the Forest Service crown profiles and original terrain before filling remaining gaps.
+const sources = ['NV_USFSR4_2_D23','USGS_LPC_UT_FEMAHQ_B2_QL1_2018_LAS_2019','USGS_LPC_UT_Central_QL1_B1_2018_LAS_2019',kamasWorkunit]
 const depth = 12
 const output = new URL('../lidar/',import.meta.url)
+const exportPath = process.env.LIDAR_OUTPUT
+const kamasOnly = process.argv.includes('--kamas-only')
+if (kamasOnly && !exportPath) throw Error('--kamas-only requires LIDAR_OUTPUT for staging')
+const existing = kamasOnly ? new Set(await readdir(output)) : new Set()
 let classifiedFlight
 
 const wanted = new Map()
-for (const {points} of routes) {
+for (const {name,points} of routes) {
+  if (kamasOnly && name!=='Kamas Loop') continue
   const track = course(points)
   const [lon0,lat0] = points[0]
   for (let d=0;d<=track.length;d+=8) {
@@ -26,7 +32,7 @@ for (const {points} of routes) {
     const pad = corridor/Math.cos(lat*Math.PI/180)
     for (let tx=Math.floor((mx-pad)/tileMeters);tx<=Math.floor((mx+pad)/tileMeters);tx++)
       for (let ty=Math.floor((my-pad)/tileMeters);ty<=Math.floor((my+pad)/tileMeters);ty++)
-        wanted.set(`${tx}_${ty}`,[tx,ty])
+        if (!existing.has(`${tx}_${ty}.lid`)) wanted.set(`${tx}_${ty}`,[tx,ty])
   }
 }
 console.log(`${wanted.size} tiles`)
@@ -47,9 +53,11 @@ async function pool(items,limit,work) {
 }
 
 for (const [index,name] of sources.entries()) {
+  const native = name===kamasWorkunit
+  if (kamasOnly && !native) continue
   const pending = [...tiles.values()].filter(tile => tile.source===-1)
   if (!pending.length) break
-  const ds = await dataset(name,process.env.LIDAR_CACHE)
+  const ds = native ? await kamasDataset() : await dataset(name,process.env.LIDAR_CACHE)
   const keys = new Set()
   for (const {tx,ty} of pending) {
     for (const key of await ds.nodes([tx*tileMeters,ty*tileMeters,(tx+1)*tileMeters,(ty+1)*tileMeters],depth)) keys.add(key)
@@ -61,22 +69,23 @@ for (const [index,name] of sources.entries()) {
     groundSum:new Float64Array(n),groundCount:new Uint16Array(n),
     top:new Float32Array(n).fill(-Infinity)
   })
-  await pool(nodes,8,async key => {
+  function accept(x,y,z,cls) {
+    if (cls===7 || cls===18 || cls===9) return
+    const tx = Math.floor(x/tileMeters), ty = Math.floor(y/tileMeters)
+    const tile = tiles.get(`${tx}_${ty}`)
+    if (!tile || tile.source!==-1) return
+    const cx = Math.min(cells-1,Math.floor((x-tx*tileMeters)/tileMeters*cells))
+    const cy = Math.min(cells-1,Math.floor((y-ty*tileMeters)/tileMeters*cells))
+    const c = cy*cells+cx
+    if (cls===2) {
+      tile.groundSum[c] += Math.round(z*1000)
+      tile.groundCount[c]++
+    } else if (index>0 ? cls!==6 : vegetation(cls)) tile.top[c] = Math.max(tile.top[c],z)
+  }
+  await pool(nodes,native ? 3 : 8,async key => {
+    if (native) return ds.points(key,accept)
     const p = await ds.points(key)
-    for (let i=0;i<p.length;i+=pointStride) {
-      const x = p[i], y = p[i+1], z = p[i+2], cls = p[i+3]
-      if (cls===7 || cls===18 || cls===9) continue
-      const tx = Math.floor(x/tileMeters), ty = Math.floor(y/tileMeters)
-      const tile = tiles.get(`${tx}_${ty}`)
-      if (!tile || tile.source!==-1 && tile.source!==index) continue
-      const cx = Math.min(cells-1,Math.floor((x-tx*tileMeters)/tileMeters*cells))
-      const cy = Math.min(cells-1,Math.floor((y-ty*tileMeters)/tileMeters*cells))
-      const c = cy*cells+cx
-      if (cls===2) {
-        tile.groundSum[c] += Math.round(z*1000)
-        tile.groundCount[c]++
-      } else if (index>0 ? cls!==6 : vegetation(cls)) tile.top[c] = Math.max(tile.top[c],z)
-    }
+    for (let i=0;i<p.length;i+=pointStride) accept(p[i],p[i+1],p[i+2],p[i+3])
   })
   for (const tile of pending) if (tile.groundCount.some(Boolean)) tile.source = index
 }
@@ -189,7 +198,7 @@ for (const [key,tile] of tiles) {
     }
     const r = Math.min(8,Math.max(.6,reach/8))
     const x = (c%cells+.5)/meter, y = (Math.floor(c/cells)+.5)/meter
-    // Keep the existing render groups where the older flights lack classified vegetation.
+    // Keep the existing render groups for flights without classified vegetation.
     if (tile.source>0) {
       tile.trees.push({x,y,h:top,r,kind:top<5.5 ? 2 : rays===8 && halfway/8<.8 ? 0 : 1})
       continue
@@ -219,8 +228,8 @@ for (const [key,tile] of tiles) {
 canopy.clear()
 
 const hist = new Uint32Array(65536)
-const {name,ds,nodes} = classifiedFlight
-console.log(`${name}: profiling crowns from ${nodes.length} nodes`)
+const {name,ds,nodes} = classifiedFlight ?? {nodes:[]}
+if (classifiedFlight) console.log(`${name}: profiling crowns from ${nodes.length} nodes`)
 await pool(nodes,8,async key => {
   const p = await ds.points(key)
   for (let i=0;i<p.length;i+=pointStride) {
@@ -246,8 +255,7 @@ await pool(nodes,8,async key => {
   }
 })
 const range = intensityRange(hist)
-console.log(`${name}: crown first-return intensity p10–p90 ${range.join('–')}`)
-const exportPath = process.env.LIDAR_OUTPUT
+if (classifiedFlight) console.log(`${name}: crown first-return intensity p10–p90 ${range.join('–')}`)
 const stage = exportPath ? pathToFileURL(resolve(exportPath)+sep) :
   pathToFileURL((await mkdtemp(new URL('../.lidar-capture-',import.meta.url)))+sep)
 if (exportPath) await mkdir(stage)
@@ -304,7 +312,7 @@ if (!exportPath) {
   await rm(backup,{recursive:true})
 }
 console.log(`${written} tiles, ${treeCount} trees (conifer ${kinds[0]}, aspen ${kinds[1]}, scrub ${kinds[2]}), ${(bytes/2**20).toFixed(1)} MiB; ${sparse} sparse 2023 crowns`)
-console.log(`${name}: normalized intensity mean/spread by kind (n, mean, spread):`,
+if (classifiedFlight) console.log(`${name}: normalized intensity mean/spread by kind (n, mean, spread):`,
   intensity.map(([n,mean,spread]) => n ? [n,+(mean/n).toFixed(3),+(spread/n).toFixed(3)] : null))
 const missing = [...tiles.values()].filter(tile => tile.source===-1).length
 if (missing) console.log(`${missing} tiles had no lidar coverage`)
