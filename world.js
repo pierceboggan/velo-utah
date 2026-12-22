@@ -2,8 +2,9 @@ import * as T from 'three'
 import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
 import {photoreal} from './photoreal.js'
-import {land, landRadius, ringFade} from './land.js'
+import {land, ringFade} from './land.js'
 import {atmosphere} from './sky.js'
+import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
 const geoid = -17
@@ -396,11 +397,15 @@ function cyclist(jersey = '#ef572a', ghost = false) {
   return {body,pedals}
 }
 
-export function world(canvas) {
+export function world(canvas,onError) {
   const renderer = new T.WebGLRenderer({canvas,antialias:true})
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.6))
+  let selected = qualitySelection(localStorage.getItem('velo-utah:quality'))
+  let adaptive = adaptiveQuality(), level = selected === 'auto' ? adaptive.level : selected
+  canvas.dataset.quality = level
+  renderer.setPixelRatio(Math.min(devicePixelRatio,qualities[level].pixelRatio))
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
+  sky.quality(qualities[level])
   if (new URLSearchParams(location.search).get('test')==='1') sky.sun.shadow.mapSize.set(256,256)
   sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
   const rider = cyclist()
@@ -412,8 +417,22 @@ export function world(canvas) {
   const chunks = new Map()
   let current, peaks, phase = 0, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
   const photos = scenery(scene,() => { redraw = true })
-  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z))
+  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError)
   if (terrain) scene.add(terrain.group)
+  let previousFrame, warmUntil = performance.now()+5000
+  function applyQuality(name) {
+    if (level === name) return
+    level = name
+    canvas.dataset.quality = level
+    const config = qualities[level]
+    renderer.setPixelRatio(Math.min(devicePixelRatio,config.pixelRatio))
+    sky.quality(config)
+    terrain?.setQuality(config)
+    adaptive.reset()
+    previousFrame = undefined
+    warmUntil = performance.now()+5000
+    redraw = true
+  }
   const real = photoreal(camera,renderer,() => { redraw = true })
   if (real) scene.add(real.group)
   const credits = document.getElementById('credits')
@@ -424,6 +443,14 @@ export function world(canvas) {
     lastDistance = undefined
   }).observe(canvas)
   function draw(track,d,cadence,dt,cinema,companions = {}) {
+    const now = performance.now()
+    if (selected === 'auto' && dt && !document.hidden && !terrain?.busy && now >= warmUntil) {
+      if (previousFrame !== undefined) applyQuality(adaptive.sample(now-previousFrame))
+      previousFrame = now
+    } else {
+      previousFrame = undefined
+      if (!dt || document.hidden) { adaptive.reset(); warmUntil = now+5000 }
+    }
     if (!redraw && current === track && d === lastDistance && lastCinema === cinema &&
       companions.pace === lastPace && companions.past === lastPast && (!dt || !cadence)) return
     redraw = false
@@ -438,11 +465,13 @@ export function world(canvas) {
     if (refreshSkyline) photos.update(track,point.x,point.z)
     if (terrain) {
       terrain.update(track,point.x,point.z,d)
+      if (terrain.appliedQuality) canvas.dataset.terrainQuality = terrain.appliedQuality
+      else delete canvas.dataset.terrainQuality
       // Aerial tiles stay as the far landscape and dissolve where the lidar terrain takes over.
       photos.group.traverse(obj => obj.material && ringFade(obj.material,terrain.uniforms,false))
     }
     const authored = terrain?.covers(point.x,point.z)
-    if (terrain) terrain.uniforms.ringRadius.value = authored ? landRadius : 0
+    if (terrain) terrain.uniforms.ringRadius.value = authored ? terrain.radius : 0
     // Probe from just above the GPS road height so overhanging canopy is not mistaken for pavement.
     const probe = (x,z,y) => real.ground(x,z,y+geoid+8) ?? real.ground(x,z)
     if (real && !authored) real.place(track,point.x,point.z)
@@ -562,5 +591,15 @@ export function world(canvas) {
   })
   draw.cellArrays = () => terrain?.group.getObjectByName('groundcover').children
     .filter(mesh => mesh.geometry?.attributes.aCell).map(mesh => mesh.geometry.attributes.aCell.array) ?? []
+  draw.quality = name => {
+    selected = qualitySelection(name)
+    localStorage.setItem('velo-utah:quality',selected)
+    adaptive = adaptiveQuality()
+    if (selected === 'auto') applyQuality(adaptive.level)
+    else applyQuality(selected)
+    adaptive.reset()
+    previousFrame = undefined
+    warmUntil = performance.now()+5000
+  }
   return draw
 }
