@@ -163,6 +163,10 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+Choose a quality level in **Devices**. Auto adjusts the level during a ride using
+recent frame times. Low, Medium and High stay fixed until you change them; the
+selection is saved in this browser.
+
 An unfinished ride is saved locally during the ride and when paused. After a
 reload it opens paused at the saved position; choose **Resume** to continue.
 Changing routes or selecting **Discard ride** removes the unfinished ride.
@@ -183,6 +187,12 @@ Select **Devices** and pair each sensor separately. A KICKR needs Bluetooth
 FTMS with Indoor Bike Data and instantaneous power. Resistance also requires
 FTMS indoor bike simulation support. Garmin straps need Bluetooth Heart Rate
 Service. ANT+ only hardware and proprietary trainer protocols are unsupported.
+
+Starting or resuming with a trainer requires a power sample less than four
+seconds old. Zero watts is valid. When power stops arriving, the ride pauses
+and keeps its progress. Fresh power makes the trainer ready; press **Resume**
+to continue. After a disconnect, reconnect and wait for fresh power, or select
+**Use manual power** in **Devices** to switch to the slider explicitly.
 
 Enable **Match resistance to grade** to allow trainer control. Virtual physics
 use the full grade; trainer commands are capped at -5% and +10%. Pause and
@@ -220,8 +230,9 @@ servers when finished.
 
 GitHub Actions runs unit tests and production builds on Node 22 and 24, plus
 Chromium smoke tests for ride controls, route changes, GPX validation, rider
-weight validation, and offline reloads. Browser failures retain screenshots,
-videos, and traces in the workflow artifacts for seven days. Open the local
+weight validation, trainer readiness and recovery, and offline reloads. Browser
+failures retain screenshots, videos, and traces in the workflow artifacts for
+seven days. Open the local
 report with `npx playwright show-report`. Dependabot checks npm packages and
 pinned Actions weekly.
 
@@ -229,6 +240,10 @@ Browser tests use software WebGL so they can run without a GPU. They exercise
 the production UI; visual fidelity and real Bluetooth hardware need manual
 checks in Chrome or Edge. Before changing trainer control, verify pairing,
 grade limits, pause-to-flat behavior, and disconnect handling on hardware.
+Trainer regression tests simulate BLE notifications and FTMS confirmations.
+Cloud tests cannot verify physical load: on a trainer, check zero-watt readiness,
+stop notifications and reconnect mid-ride, confirm progress stays paused until
+Resume, and confirm the load eases on pause with commands limited to -5%/+10%.
 
 ## Code map
 

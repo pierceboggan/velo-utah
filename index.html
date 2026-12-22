@@ -62,6 +62,7 @@
     <h2>Ride setup</h2>
     <div class="row"><b>Smart trainer</b><button id="trainer">Connect</button></div>
     <p id="trainerText">Wahoo KICKR or another Bluetooth FTMS trainer</p>
+    <button id="manual" hidden>Use manual power</button>
     <label><input type="checkbox" id="control" disabled> Match resistance to grade</label>
     <p>Trainer grade is limited to -5% through +10%. Pause to return to flat.</p>
     <div class="row"><b>Heart rate</b><button id="heart">Connect</button></div>
@@ -74,6 +75,7 @@
     <p id="pastStatus">Checking for a completed ride...</p>
     <p>Choose companions before starting. They do not affect your ride or trainer.</p>
     <label class="row">Lighting <select id="lighting"></select></label>
+    <label class="row">Quality <select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
     <label class="row">Google Maps key <input id="mapsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Photorealistic 3D"></label>
     <p>Map Tiles API key for Google's photorealistic 3D scenery. Stored only in this browser.</p>
     <p id="error" role="alert"></p>
