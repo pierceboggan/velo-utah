@@ -43,7 +43,7 @@ test('route selection resets the ride and updates the route map', async ({page})
   await page.locator('#choose').click()
   await page.getByRole('button',{name:/Kamas Loop/}).click()
   await expect(page.locator('#name')).toHaveText('Kamas Loop')
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/^(aerial|authored)$/)
   await expect(page.locator('#time')).toHaveText('00:00')
   await expect(page.locator('#distance')).toHaveText('0.00')
   await expect(page.locator('#remaining')).toHaveText('34.02')
@@ -68,7 +68,7 @@ test('GPX import accepts elevations and reports invalid tracks without losing th
 })
 
 test('GPX outside the scenery region uses the procedural view', async ({page}) => {
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/^(aerial|authored)$/)
   await page.locator('#choose').click()
   await page.locator('#file').setInputFiles({
     name:'Out of region.gpx',mimeType:'application/gpx+xml',
@@ -104,6 +104,26 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#time')).toHaveText('00:00')
 })
 
+test('quality selection applies immediately and survives reload', async ({page}) => {
+  test.setTimeout(240000)
+  await page.getByRole('button',{name:'Devices',exact:true}).click()
+  await expect(page.getByLabel('Quality')).toHaveValue('auto')
+  await page.getByLabel('Quality').selectOption('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-quality','low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','low',{timeout:120000})
+  await page.getByLabel('Quality').selectOption('medium')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','medium',{timeout:120000})
+  await page.getByLabel('Quality').selectOption('high')
+  await page.getByLabel('Quality').selectOption('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-terrain-quality','low',{timeout:120000})
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('velo-utah:quality'))).toBe('low')
+  await page.reload()
+  await page.getByRole('button',{name:'Devices',exact:true}).click()
+  await expect(page.getByLabel('Quality')).toHaveValue('low')
+  await expect(page.locator('#scene')).toHaveAttribute('data-quality','low')
+})
+
 test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready
@@ -111,7 +131,7 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','aerial')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery',/^(aerial|authored)$/)
   for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()

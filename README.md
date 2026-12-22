@@ -102,6 +102,10 @@ Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
 
+Choose a quality level in **Devices**. Auto adjusts the level during a ride using
+recent frame times. Low, Medium and High stay fixed until you change them; the
+selection is saved in this browser.
+
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
 

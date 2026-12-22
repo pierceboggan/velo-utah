@@ -1007,7 +1007,7 @@ export function cover() {
   const list = Object.values(kinds)
   for (const k of list) Object.assign(k,{cap:0,n:0,M:new Float32Array(0),C:new Float32Array(0),A:new Float32Array(0)})
 
-  let pending = null, seen = false
+  let pending = null, seen = false, building = false
   const cam = new T.Vector3(), last = new T.Vector3(), inv = new T.Matrix4()
   const sync = renderer => {
     if (!pending || pending.frame === renderer.info.render.frame) return
@@ -1078,7 +1078,7 @@ export function cover() {
     sync(renderer)
     time.value = performance.now()/1000
     cam.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv.copy(group.matrixWorld).invert())
-    if (!seen || cam.distanceToSquared(last) > 6) {
+    if (!building && (!seen || cam.distanceToSquared(last) > 6)) {
       seen = true
       last.copy(cam)
       partition(renderer.info.render.frame)
@@ -1119,82 +1119,98 @@ export function cover() {
 
   return {
     group,
-    set(spots) {
-      for (const k of list) k.n = 0
-      const {grass,sage,litter,rock,pebble} = kinds
-      let sx = 0, sy = 0, sz = 0
-      for (let si = 0; si < spots.length; si++) {
-        const p = spots[si], x = p.x, z = p.z
-        sx += x; sy += p.y; sz += z
-        const road = p.road||0
-        if (road > .5) continue
-        reseed(p.seed|0)
-        const ny = Math.max(.2,p.ny), steep = 1-ny, can = p.canopy||0, y0 = p.y, gx = -p.nx/ny, gz = -p.nz/ny
-        zones(x,z,steep,can,road)
-        const open = (1-Z.rock)*(1-Z.sh)*(1-Z.need*.85)
-        const edge = 1-.5*smooth(.05,.45,road)
-        let nG = Math.floor(open*(1-Z.dirt*.7)*3.4+R())
-        // sagebrush: clustered, open dry ground, not on cuts
-        if (steep < .4 && can < .3 && road < .2) {
-          const s0 = vn(x/25+60,z/25+20)
-          if (s0 > .357) {
-            const sz0 = s0*.7+vn(x/6,z/6)*.3
-            if (sz0 > .55 && R() < (sz0-.55)*2.4*open*(1-Z.green*.6)) {
-              const dx = R()-.5, dz = R()-.5, s = .55+R()*.75, b = .85+R()*.3
-              plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3 ? CELL.sageBloom : CELL.sage)
-              nG = Math.min(nG,1)
+    *build(spots) {
+      // Keep the displayed instances intact if preparation is interrupted.
+      const previous = list.map(k => ({n:k.n,M:k.M,C:k.C,A:k.A}))
+      let committed = false
+      building = true
+      try {
+        for (const k of list) {
+          k.n = 0
+          k.M = new Float32Array(k.M.length)
+          k.C = new Float32Array(k.C.length)
+          k.A = new Float32Array(k.A.length)
+        }
+        const {grass,sage,litter,rock,pebble} = kinds
+        let sx = 0, sy = 0, sz = 0
+        for (let si = 0; si < spots.length; si++) {
+          if (si%64===0) yield
+          const p = spots[si], x = p.x, z = p.z
+          sx += x; sy += p.y; sz += z
+          const road = p.road||0
+          if (road > .5) continue
+          reseed(p.seed|0)
+          const ny = Math.max(.2,p.ny), steep = 1-ny, can = p.canopy||0, y0 = p.y, gx = -p.nx/ny, gz = -p.nz/ny
+          zones(x,z,steep,can,road)
+          const open = (1-Z.rock)*(1-Z.sh)*(1-Z.need*.85)
+          const edge = 1-.5*smooth(.05,.45,road)
+          let nG = Math.floor(open*(1-Z.dirt*.7)*3.4+R())
+          // sagebrush: clustered, open dry ground, not on cuts
+          if (steep < .4 && can < .3 && road < .2) {
+            const s0 = vn(x/25+60,z/25+20)
+            if (s0 > .357) {
+              const sz0 = s0*.7+vn(x/6,z/6)*.3
+              if (sz0 > .55 && R() < (sz0-.55)*2.4*open*(1-Z.green*.6)) {
+                const dx = R()-.5, dz = R()-.5, s = .55+R()*.75, b = .85+R()*.3
+                plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3 ? CELL.sageBloom : CELL.sage)
+                nG = Math.min(nG,1)
+              }
             }
           }
-        }
-        const hk = edge*(1-.25*can)
-        for (let i = 0; i < nG; i++) {
-          const dx = R()-.5, dz = R()-.5, green = R() < Z.green, q = R()
-          const cell = green ? (q < .65 ? CELL.green : CELL.mixed) : (q < .45 ? CELL.dry : q < .75 ? CELL.dryHeads : CELL.mixed)
-          const u = R(), hue = fr(u*7.31)-.5, h = (green ? .32+u*.3 : .4+u*.45)*hk, w = h*(1+hue*.4+.2), b = .82+fr(u*3.7)*.32
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.03,z+dz,w,h,fr(q*13.7)*TAU,b*(1+.06*hue),b,b*(1-.12*hue),cell)
-        }
-        if ((Z.rock > .3 || Z.dirt > .5) && R() < .3) {
-          const dx = R()-.5, dz = R()-.5, u = R(), h = .2+u*.2, b = .85+fr(u*5.3)*.3
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*1.3,h,fr(u*11.3)*TAU,b,b,b,CELL.sprig)
-        }
-        // wildflowers in small clusters
-        let flower = -1
-        const fq = R()
-        if (Z.green > .4 && fq < .18 && vn(x*.15+40,z*.15+11) > .62) flower = fq < .135 ? CELL.lupine : CELL.aster
-        else if (Z.green < .5 && fq > .93 && vn(x*.2+3,z*.2+5) > .72) flower = CELL.paintbrush
-        if (flower >= 0 && open > .5 && road < .3) {
-          const dx = R()-.5, dz = R()-.5, u = R(), h = .35+u*.3, b = .9+fr(u*7.7)*.2
-          plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*.9,h,fr(u*17.1)*TAU,b,b,b,flower)
-        }
-        // rocks: power-law sizes, many more on cuts/steep ground
-        const bz = vn(x/18+90,z/18)
-        const pr = .012+Z.rock*.3+smooth(.08,.2,steep)*.08+Z.dirt*.02+Z.sh*.06+(bz > .72 ? .05 : 0)
-        if (R() < pr) {
-          const dx = R()-.5, dz = R()-.5, big = Z.rock+(bz > .72 ? 1 : 0)
-          const s = .12+R()**3*(.5+big*1.1)
-          const tan = R(), b = .78+R()*.35
-          const k = s < .2 ? pebble : rock, f = .75
-          aligned(k,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx*f,p.ny*f+(1-f),p.nz*f,R()*TAU,s*(.8+R()*.5),s*(.7+R()*.7),s*(.8+R()*.5),-.04*s,
-            b*(1+.06*tan),b*(1+.01*tan),b*(1-.08*tan))
-        }
-        if (R() < .12*(Z.dirt+Z.sh+Z.rock)+.01) {
-          const n = 1+(R()*3|0)
-          for (let i = 0; i < n; i++) {
-            const dx = R()-.5, dz = R()-.5, s = .04+R()*.09, u = R(), b = .8+u*.35, tan = fr(u*7.3)
-            aligned(pebble,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(u*13.1)*TAU,s,s*(.6+tan*.5),s*(.8+fr(u*3.1)*.4),0,b*(1+.06*tan),b,b*(1-.08*tan))
+          const hk = edge*(1-.25*can)
+          for (let i = 0; i < nG; i++) {
+            const dx = R()-.5, dz = R()-.5, green = R() < Z.green, q = R()
+            const cell = green ? (q < .65 ? CELL.green : CELL.mixed) : (q < .45 ? CELL.dry : q < .75 ? CELL.dryHeads : CELL.mixed)
+            const u = R(), hue = fr(u*7.31)-.5, h = (green ? .32+u*.3 : .4+u*.45)*hk, w = h*(1+hue*.4+.2), b = .82+fr(u*3.7)*.32
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.03,z+dz,w,h,fr(q*13.7)*TAU,b*(1+.06*hue),b,b*(1-.12*hue),cell)
+          }
+          if ((Z.rock > .3 || Z.dirt > .5) && R() < .3) {
+            const dx = R()-.5, dz = R()-.5, u = R(), h = .2+u*.2, b = .85+fr(u*5.3)*.3
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*1.3,h,fr(u*11.3)*TAU,b,b,b,CELL.sprig)
+          }
+          // wildflowers in small clusters
+          let flower = -1
+          const fq = R()
+          if (Z.green > .4 && fq < .18 && vn(x*.15+40,z*.15+11) > .62) flower = fq < .135 ? CELL.lupine : CELL.aster
+          else if (Z.green < .5 && fq > .93 && vn(x*.2+3,z*.2+5) > .72) flower = CELL.paintbrush
+          if (flower >= 0 && open > .5 && road < .3) {
+            const dx = R()-.5, dz = R()-.5, u = R(), h = .35+u*.3, b = .9+fr(u*7.7)*.2
+            plant(grass,x+dx,y0+gx*dx+gz*dz-.02,z+dz,h*.9,h,fr(u*17.1)*TAU,b,b,b,flower)
+          }
+          // rocks: power-law sizes, many more on cuts/steep ground
+          const bz = vn(x/18+90,z/18)
+          const pr = .012+Z.rock*.3+smooth(.08,.2,steep)*.08+Z.dirt*.02+Z.sh*.06+(bz > .72 ? .05 : 0)
+          if (R() < pr) {
+            const dx = R()-.5, dz = R()-.5, big = Z.rock+(bz > .72 ? 1 : 0)
+            const s = .12+R()**3*(.5+big*1.1)
+            const tan = R(), b = .78+R()*.35
+            const k = s < .2 ? pebble : rock, f = .75
+            aligned(k,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx*f,p.ny*f+(1-f),p.nz*f,R()*TAU,s*(.8+R()*.5),s*(.7+R()*.7),s*(.8+R()*.5),-.04*s,
+              b*(1+.06*tan),b*(1+.01*tan),b*(1-.08*tan))
+          }
+          if (R() < .12*(Z.dirt+Z.sh+Z.rock)+.01) {
+            const n = 1+(R()*3|0)
+            for (let i = 0; i < n; i++) {
+              const dx = R()-.5, dz = R()-.5, s = .04+R()*.09, u = R(), b = .8+u*.35, tan = fr(u*7.3)
+              aligned(pebble,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(u*13.1)*TAU,s,s*(.6+tan*.5),s*(.8+fr(u*3.1)*.4),0,b*(1+.06*tan),b,b*(1-.08*tan))
+            }
+          }
+          // litter under canopy, the odd stick in the open
+          const nL = Math.floor(Z.need*1.2+R()*.9)+(R() < .006 ? 1 : 0)
+          for (let i = 0; i < nL; i++) {
+            const dx = R()-.5, dz = R()-.5, u = R(), s = .5+u*.7, q = R(), b = .8+fr(u*5.9)*.3
+            const cell = Z.need < .2 ? CELL.sticks : q < .5 ? CELL.needles : q < .72 ? CELL.sticks : q < .88 ? CELL.cones : CELL.leaves
+            aligned(litter,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(q*17.3)*TAU,s,1,s,.015,b,b,b,cell)
           }
         }
-        // litter under canopy, the odd stick in the open
-        const nL = Math.floor(Z.need*1.2+R()*.9)+(R() < .006 ? 1 : 0)
-        for (let i = 0; i < nL; i++) {
-          const dx = R()-.5, dz = R()-.5, u = R(), s = .5+u*.7, q = R(), b = .8+fr(u*5.9)*.3
-          const cell = Z.need < .2 ? CELL.sticks : q < .5 ? CELL.needles : q < .72 ? CELL.sticks : q < .88 ? CELL.cones : CELL.leaves
-          aligned(litter,x+dx,y0+gx*dx+gz*dz,z+dz,p.nx,p.ny,p.nz,fr(q*17.3)*TAU,s,1,s,.015,b,b,b,cell)
-        }
+        for (const k of list) meshes(k)
+        if (!seen && spots.length) cam.set(sx/spots.length,sy/spots.length,sz/spots.length)
+        partition(-1)
+        committed = true
+      } finally {
+        if (!committed) list.forEach((k,i) => Object.assign(k,previous[i]))
+        building = false
       }
-      for (const k of list) meshes(k)
-      if (!seen && spots.length) cam.set(sx/spots.length,sy/spots.length,sz/spots.length)
-      partition(-1)
     },
     dispose() {
       group.removeFromParent()
