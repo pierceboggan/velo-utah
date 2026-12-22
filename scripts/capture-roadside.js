@@ -10,7 +10,7 @@ const radius = 75
 const boxes = new Set()
 const corridors = []
 // Empire Pass is a prefix of Guardsman Pass.
-for (const {points} of [routes[0],routes[2]]) {
+for (const {points} of routes.filter(route => route.name!=='Empire Pass')) {
   const track = course(points)
   // Use the unsmoothed GPS line for capture so tight bends stay in the corridor.
   const line = points.map(([lon,lat]) => track.project(lon,lat))

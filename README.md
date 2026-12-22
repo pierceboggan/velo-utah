@@ -6,7 +6,7 @@ A browser-based indoor cycling simulator set around Park City, Utah. Ride bundle
 routes or import a GPX, use manual power or a Bluetooth smart trainer, and install
 the app for offline rides.
 
-Guardsman Pass, Empire Pass, and the Kamas Loop use USDA NAIP aerial photography
+The bundled routes use USDA NAIP aerial photography
 draped over USGS 3DEP elevation data. The landscape shows the actual route
 corridor, including the surrounding slopes, fields, and road network. Near the
 bundled routes, buildings sit on mapped footprints from Utah's Geospatial
@@ -39,12 +39,19 @@ windows to pick up a new build.
 
 ## Ride
 
-Choose the route name to switch between the Marsac Avenue climb to Empire Pass,
-the extension to Guardsman Pass, and a Kamas loop via Peoa. Both climbs use the
+Choose the route name to switch between the two pass climbs and the Kamas and
+Park City loops. Both climbs use the
 bundled [BRouter track](https://brouter.de/brouter?lonlats=-111.4945%2C40.6443%7C-111.5086%2C40.6062%7C-111.5549287%2C40.6067352&profile=fastbike&alternativeidx=0&format=geojson)
 from City Hall through Empire Pass (7.47 km) to the pavement at Guardsman Pass
 (11.64 km). The [Kamas Loop](https://brouter.de/brouter?lonlats=-111.498%2C40.663%7C-111.280799%2C40.645261%7C-111.343270%2C40.728530%7C-111.4325061%2C40.6809752%7C-111.498%2C40.663&profile=fastbike&alternativeidx=0&format=geojson)
 runs 54.74 km from Kearns Boulevard via Kamas Main Street, Peoa and Browns Canyon.
+The 24.8 km Park City Town Loop starts at Park Avenue and Kearns Boulevard. It
+follows SR-224 past Canyons, then Old Ranch Road and Trailside Drive. Silver Summit
+Parkway and Silver Creek Drive connect to North Pace Frontage Road by Home Depot.
+Follow the frontage road and Old Highway 40 to Quinn's Junction, then return west
+on SR-248. The loop stays on the frontage road because OpenStreetMap tags the
+southbound entrance ramp at Silver Summit `bicycle=no`. The centerline comes from
+OpenStreetMap, with elevations sampled from USGS 3DEP.
 All routes include road coordinates and elevations for offline riding.
 
 The route chooser and map show total distance, cumulative uphill elevation gain,
@@ -55,7 +62,7 @@ includes climbs after descents.
 
 During Empire and Guardsman rides, **To summit** and **Gain to summit** count down
 to the bundled paved pass endpoint. Gain remaining sums the uphill sections still
-ahead, rather than subtracting current altitude from summit altitude. Kamas Loop
+ahead, rather than subtracting current altitude from summit altitude. The loops
 and imported GPX tracks show **Route distance left** and **Route gain left** to
 the route finish; GPX imports do not infer a summit. The preview stays visible
 before starting, and all calculations work offline.
@@ -68,7 +75,7 @@ replays the last completed effort on the same route. Companions run offline,
 pause with your ride, and do not affect your speed or trainer resistance.
 
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
-The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
+The adapted road data in `guardsman.json`, `kamas.json`, and `park-city.json`, and the roadside
 data in `roadside.json`, are available under
 [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
@@ -83,8 +90,10 @@ where available. Use this for indoor riding only.
 ### Scenery sources
 
 Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
-and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
-each tree sits at a real lidar crown, with its measured height and crown width. The
+about half of the Kamas Loop, and about 75% of the Park City Town Loop. The Park City
+loop uses aerial scenery from North Old Ranch Road through Trailside and most of
+Silver Summit where the capture has no lidar. The terrain is lidar bare earth at
+about 0.75 m, and each lidar tree sits at a measured crown. The
 2023 Forest Service collection supplies classified vegetation. It informs the conifer,
 aspen, and scrub render groups through vertical and radial crown profiles and return
 penetration. Sparse crowns lean more on elevation, crown shape, and south-facing slope.
@@ -143,15 +152,15 @@ Building heights are estimated, and individual facades lack street-level 3D
 detail. The pavement follows the GPS centerline with an estimated road width.
 Captured road tags do not change the pavement.
 
-An outer 3DEP layer extends the bundled landscape to about 15 km from the three
+An outer 3DEP layer extends the bundled landscape to about 15 km from the
 routes. Its 0.08° tiles use 256 × 256 elevation samples, rendered with fewer
 triangles at distance while retaining shared edges. Aerial tiles blend into
 the wider landscape, and slope lighting follows the selected sky preset.
 Beyond the lidar corridor, a mask derived from NAIP near-infrared imagery
 places batches of distant trees and occasional rocks on steep, exposed ground.
 These silhouettes estimate cover and shape; the mask does not identify
-individual trees, species, or boulders. The outer data adds about 19 MiB to the
-63 MiB cached on the first online load for offline riding.
+individual trees, species, or boulders. The outer data is cached with the rest of
+the offline bundle on the first online load.
 
 To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`,
 `node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`
