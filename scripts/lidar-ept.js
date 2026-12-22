@@ -10,10 +10,10 @@ export const geographic = (x,y) => [x/R*180/Math.PI,(2*Math.atan(Math.exp(y/R))-
 const bucket = 'https://s3-us-west-2.amazonaws.com/usgs-lidar-public/'
 let laz
 
-async function get(url,type='json') {
+export async function get(url,type='json',timeout=120000) {
   for (let attempt=0;;attempt++) {
     try {
-      const response = await fetch(url,{signal:AbortSignal.timeout(120000)})
+      const response = await fetch(url,{signal:AbortSignal.timeout(timeout)})
       if (response.status===404) return
       if (!response.ok) throw Error(`HTTP ${response.status}`)
       return type==='json' ? await response.json() : new Uint8Array(await response.arrayBuffer())
@@ -25,6 +25,54 @@ async function get(url,type='json') {
 }
 
 export const pointStride = 7
+
+export async function readLaz(bytes,accept) {
+  const wasm = await (laz ??= createLazPerf())
+  const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
+  const scale = [131,139,147].map(o => view.getFloat64(o,true))
+  const offset = [155,163,171].map(o => view.getFloat64(o,true))
+  const file = wasm._malloc(bytes.length)
+  wasm.HEAPU8.set(bytes,file)
+  const reader = new wasm.LASZip()
+  try {
+    reader.open(file,bytes.length)
+    const count = reader.getCount(), length = reader.getPointLength(), format = reader.getPointFormat()
+    const point = wasm._malloc(length)
+    const out = accept ? undefined : new Float64Array(count*pointStride)
+    try {
+      const extended = format>=6
+      let heap = wasm.HEAPU8, p = new DataView(heap.buffer,point,length)
+      for (let i=0,o=0;i<count;i++,o+=pointStride) {
+        reader.getPoint(point)
+        if (heap!==wasm.HEAPU8) {
+          heap = wasm.HEAPU8
+          p = new DataView(heap.buffer,point,length)
+        }
+        const x = p.getInt32(0,true)*scale[0]+offset[0]
+        const y = p.getInt32(4,true)*scale[1]+offset[1]
+        const z = p.getInt32(8,true)*scale[2]+offset[2]
+        const cls = extended ? p.getUint8(16) : p.getUint8(15)&31
+        if (accept) accept(x,y,z,cls)
+        else {
+          const returns = p.getUint8(14)
+          out[o] = x
+          out[o+1] = y
+          out[o+2] = z
+          out[o+3] = cls
+          out[o+4] = extended ? returns&15 : returns&7
+          out[o+5] = extended ? returns>>4 : (returns>>3)&7
+          out[o+6] = p.getUint16(12,true)
+        }
+      }
+    } finally {
+      wasm._free(point)
+    }
+    return out
+  } finally {
+    reader.delete()
+    wasm._free(file)
+  }
+}
 
 export async function dataset(name,cache) {
   const root = bucket+name+'/'
@@ -81,44 +129,7 @@ export async function dataset(name,cache) {
         await rename(temp,path)
       }
     }
-    const wasm = await (laz ??= createLazPerf())
-    const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength)
-    const scale = [131,139,147].map(o => view.getFloat64(o,true))
-    const offset = [155,163,171].map(o => view.getFloat64(o,true))
-    const file = wasm._malloc(bytes.length)
-    wasm.HEAPU8.set(bytes,file)
-    const reader = new wasm.LASZip()
-    try {
-      reader.open(file,bytes.length)
-      const count = reader.getCount(), length = reader.getPointLength(), format = reader.getPointFormat()
-      const point = wasm._malloc(length)
-      const out = new Float64Array(count*pointStride)
-      try {
-        const extended = format>=6
-        let heap = wasm.HEAPU8, p = new DataView(heap.buffer,point,length)
-        for (let i=0,o=0;i<count;i++,o+=pointStride) {
-          reader.getPoint(point)
-          if (heap!==wasm.HEAPU8) {
-            heap = wasm.HEAPU8
-            p = new DataView(heap.buffer,point,length)
-          }
-          const returns = p.getUint8(14)
-          out[o] = p.getInt32(0,true)*scale[0]+offset[0]
-          out[o+1] = p.getInt32(4,true)*scale[1]+offset[1]
-          out[o+2] = p.getInt32(8,true)*scale[2]+offset[2]
-          out[o+3] = extended ? p.getUint8(16) : p.getUint8(15)&31
-          out[o+4] = extended ? returns&15 : returns&7
-          out[o+5] = extended ? returns>>4 : (returns>>3)&7
-          out[o+6] = p.getUint16(12,true)
-        }
-      } finally {
-        wasm._free(point)
-      }
-      return out
-    } finally {
-      reader.delete()
-      wasm._free(file)
-    }
+    return readLaz(bytes)
   }
 
   return {info,nodes,points}

@@ -101,8 +101,8 @@ Lighting still controls the time of day. Turn on **Seasonal weather** for
 summer thunderheads at midday and light snow at snowy elevations. Low quality
 keeps the clouds and skips snow particles.
 
-Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
-and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
+USGS 3DEP lidar covers the full centerlines of Guardsman Pass, Empire Pass, and
+Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
 each tree sits at a real lidar crown, with its measured height and crown width. The
 2023 Forest Service collection supplies classified vegetation. It informs the conifer,
 aspen, and scrub render groups through vertical and radial crown profiles and return
@@ -114,12 +114,26 @@ as a diagnostic. Near conifers have branch
 whorls and crossed sprays; the distant trees use the same simplified mesh as before.
 [See the close-up comparison from below.](docs/conifer-comparison.jpg)
 
-Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS. This
-downloads a large set of LAZ files and decodes the 2023 nodes twice. Set `LIDAR_CACHE`
+Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS and
+[The National Map](https://rockyweb.usgs.gov/vdelivery/Datasets/Staged/Elevation/LPC/Projects/UT_StatewideNCentral_2020_A20/UT_StatewideNCentral_2_2020/).
+The Kamas gap uses classified LAS 1.4 returns from the 2020 Northern & Central Utah
+QL1 Block 2 work unit (`UT_StatewideNCentral_2_2020`). Its horizontal CRS is
+NAD83(2011) / UTM zone 12N (EPSG:6341), and its elevations are NAVD88 meters
+(EPSG:5703, GEOID12B). Class 2 supplies bare earth; the capture uses raised
+unclassified returns for canopy and excludes water, buildings, and noise.
+Block 2 fills the Kamas Loop's remaining 1,830 corridor tiles and adds 11.35 MiB
+to the bundled lidar.
+
+The full rebuild downloads a large set of LAZ files and decodes the 2023 nodes
+twice. Set `LIDAR_CACHE`
 to a local scratch directory to reuse the LAZ downloads across passes and runs.
 Set `LIDAR_OUTPUT` to a new directory to stage a capture without touching the bundled
 tiles. By default the script stages every tile first and keeps the existing data if
 the new set is missing any previously bundled tile. Tile format is unchanged.
+For a gap-only capture, run `node scripts/capture-lidar.js --kamas-only` with
+`LIDAR_OUTPUT` set. It stages only Kamas corridor tiles missing from the bundle.
+To use a local copy of the 2020 files, set `KAMAS_LIDAR_CACHE` to a directory
+containing `UT_StatewideNCentral_2_2020.vpc` and the selected `.laz` files.
 
 For a stand-level check, run `node scripts/compare-lidar-stands.js <tile-directory> evaluation`.
 The fixed, separate `calibration` and `evaluation` sites use the
