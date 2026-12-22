@@ -3,7 +3,7 @@ import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
 import {photoreal} from './photoreal.js'
 import {land, ringFade} from './land.js'
-import {atmosphere} from './sky.js'
+import {atmosphere,defaultLighting} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 import {createRider} from './rider.js'
 import {advanceCrank,advanceWheel,standingEffort} from './rider-motion.js'
@@ -414,7 +414,7 @@ export function world(canvas,onError) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
   sky.quality(qualities[level])
-  sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
+  sky.set(localStorage.getItem('velo-utah:lighting') ?? defaultLighting)
   const seasonal = seasonUniforms()
   let season = resolveSeason(localStorage.getItem(seasonKey)), weather = localStorage.getItem(weatherKey)==='true'
   seasonal.set(season)

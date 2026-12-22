@@ -37,6 +37,16 @@ const P = {
     exposure:1.45, bloom:.06, thresh:2.2,
     lift:[0,.004,.012], gamma:[1,1,1], gain:[1.01,1,.99], sat:1.1, con:.1, vig:.22, cshadow:.5
   },
+  // Cloudless high-pressure noon: cerulean sky, hard sun, crisp dark canopy shadows. Season sets the sun height.
+  clear: {
+    label:'Clear midday', az:172, el:50, skyLift:0, cloudLift:0,
+    sun:5.2, sunTint:[1,.98,.95], hemi:['#9cc0ec','#6e6248',.8], shadow:.97,
+    E:1, ray:1.08, mie:.3, g:.8, amb:[.008,.024,.08], disc:90,
+    cov:1.5, op:0, cirrus:0, cSun:1.1, cAmb:[.42,.47,.58],
+    aerial:1.9, haze:6e-6, fog:[.0002,-40,20,80], fogTint:[.9,.96,1.08],
+    exposure:1.36, bloom:.05, thresh:2.4,
+    lift:[0,.002,.01], gamma:[1,1,1.02], gain:[1.02,1,.98], sat:1.16, con:.2, vig:.2, cshadow:0
+  },
   dusk: {
     label:'Dusk', az:292, el:-1.2, skyLift:2.6, cloudLift:4.5, lightEl:4,
     sun:.7, sunTint:[1,.55,.45], hemi:['#5a6fae','#3c3440',1.7], shadow:.5,
@@ -48,6 +58,7 @@ const P = {
   }
 }
 export const presets = Object.entries(P).map(([name,p]) => ({name,label:p.label}))
+export const defaultLighting = 'clear'
 
 const airmass = c => { const p = Math.max(c,0); return (1+Math.max(-c,0)*60)/(p+.025*Math.exp(-p*11)) }
 const transmit = (p,el) => {
@@ -309,7 +320,7 @@ export function atmosphere(renderer, scene) {
 
   const v3 = (u,a) => u.value.set(...a)
   const set = name => {
-    preset = Object.hasOwn(P,name) ? name : 'golden'
+    preset = Object.hasOwn(P,name) ? name : defaultLighting
     const p = P[preset]
     const [az,el] = season ? seasonalSun(season,preset,p.az,p.el) : [p.az,p.el]
     const lightEl = (p.lightEl ?? p.el)+el-p.el
@@ -406,7 +417,7 @@ export function atmosphere(renderer, scene) {
     tri.dispose(); [bright,blur,final].forEach(m => m.dispose())
   }
 
-  set('golden')
+  set(defaultLighting)
   return {set,follow,render,quality,sun,dispose,get preset() { return preset },
     setSeason(value,enabled) {
       season = value

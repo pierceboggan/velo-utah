@@ -32,7 +32,7 @@ export function resolveSeason(selection,date = new Date()) {
 
 export function seasonalSun(season,lighting,az,el) {
   const altitude = season.declination-declination(9,22)
-  if (lighting==='midday') return [az,90-latitude+season.declination]
+  if (lighting==='midday' || lighting==='clear') return [az,90-latitude+season.declination]
   // Keep the low-sun presets near the horizon and shift the sunrise/sunset bearing.
   return [az+(lighting==='dawn' ? -1 : 1)*altitude*1.25,el+altitude*.09]
 }
@@ -72,7 +72,10 @@ float snowCover(vec3 p,float up) {
 export const groundSeasonGLSL = `
 uniform float seasonDry;
 vec3 dryGround(vec3 color) {
-  float green = smoothstep(-.012,.045,color.g-color.r);
-  return mix(color,color*vec3(1.42,1.02,.58),seasonDry*green);
+  // Cured meadow reads as ochre and olive; very dark conifer stands keep their color.
+  float L = dot(color,vec3(.2126,.7152,.0722));
+  float green = smoothstep(-.012,.045,color.g-color.r)*smoothstep(.01,.05,L);
+  vec3 cured = mix(color*vec3(1.42,1.02,.58),L*vec3(1.3,1.,.55),.6);
+  return mix(color,cured,seasonDry*green);
 }
 `

@@ -543,6 +543,24 @@ function oak(far) {
   return m.build()
 }
 
+// Standing dead conifer: a weathered grey spar with a broken top and short bare limbs.
+function snag(far) {
+  const m = builder(), r = rng(far ? 43 : 41), H = 16
+  const sway = v => [0,.02*Math.pow(clamp(v.y/H),2),0]
+  const pts = [], rad = []
+  for (let y = 0; y <= H+.01; y += far ? H/2 : 2) { pts.push(V(.05*Math.sin(y*.4),y,0)); rad.push(.26*(1-.8*y/H)+.1*Math.exp(-y*2)) }
+  pts.seg = 4
+  tube(m,pts,rad,far ? 4 : 7,'oakBark',v => [.75+.25*smooth(0,3,v.y),sway(v)])
+  const limbs = far ? 6 : 26
+  for (let i = 0; i < limbs; i++) {
+    const t = .25+.7*i/limbs+r()*.03, y = H*t, az = r()*TAU, len = (.4+r()*.9)*(1.25-t)*(r() < .25 ? .35 : 1)
+    const droop = -.15-r()*.5, o = V(0,y,0)
+    const d = V(Math.cos(az)*Math.cos(droop),Math.sin(droop),Math.sin(az)*Math.cos(droop))
+    tube(m,[o,o.clone().addScaledVector(d,len)],[.045*(1.2-t),.01],3,'oakBark',v => [.8,sway(v)])
+  }
+  return m.build()
+}
+
 // ---------- material ----------
 
 function treeShader(s,depth=false) {
@@ -599,8 +617,12 @@ if (vLeaf > .5 && tKind > .5) {
   bool aspen = tKind < 1.5;
   float change = aspen ? seasonColor.x : seasonColor.y;
   float fallAmount = smoothstep(0.,1.,change*1.65-vGrove*.65);
+  // Aspen clones turn as a patchwork from lime through yellow-green to deep gold; a few hold green at peak.
+  if (aspen && fract(vGrove*7.13) < .1) fallAmount *= .4;
   vec3 fall = aspen
-    ? mix(vec3(1.,.75,.10),vec3(1.,.46,.025),vGrove)
+    ? (vGrove < .35
+      ? mix(vec3(.62,.84,.16),vec3(.86,.86,.12),vGrove/.35)
+      : mix(vec3(1.,.76,.10),vec3(1.,.55,.035),(vGrove-.35)/.65))
     : mix(vec3(.91,.34,.062),vec3(.69,.085,.044),vGrove);
   float leafLight = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
   diffuseColor.rgb = mix(diffuseColor.rgb,fall*min(leafLight*2.35,.90),fallAmount);
@@ -629,8 +651,13 @@ reflectedLight.indirectSpecular *= .3;
 const KINDS = [
   {H:20,R:3.4,make:conifer,color:'#ffffff',lean:.035,trans:.3},
   {H:14,R:2.3,make:aspen,color:'#ffffff',lean:.06,trans:1},
-  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7}
+  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7},
+  {H:16,R:2.6,make:snag,color:new T.Color(2,2,2.1),lean:.05,trans:0}
 ]
+const SNAG = 3
+
+// Standing dead conifers thicken from the Empire Pass climb to the summit.
+const deadShare = y => .025+.05*smooth(2380,2650,y)
 
 export function forest(initialLod,season) {
   let lod = [...initialLod]
@@ -735,7 +762,7 @@ export function forest(initialLod,season) {
   const tints = [
     (r,t,o) => {
       const b = .8+r()*.4, h = r()-.5
-      if (r() < .025) return [2.1*b,1.05*b,.7*b]
+      if (r() < deadShare(t.y)) return [8*b,2.2*b,1.3*b]
       o[0] = b*(1-.12*h); o[1] = b*(1+.03*h); o[2] = b*(1+.16*h)
       return o
     },
@@ -748,9 +775,18 @@ export function forest(initialLod,season) {
       const b = .8+r()*.35, maple = r() < .2
       o[0] = b*(maple ? 1.12 : 1); o[1] = b*(maple ? 1.08 : 1); o[2] = b*(maple ? .8 : .95)
       return o
+    },
+    (r,t,o) => {
+      o[0] = o[1] = o[2] = .85+r()*.3
+      return o
     }
   ]
   const tint = [0,0,0]
+  const kindOf = t => {
+    const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0
+    if (kind) return kind
+    return rng((t.seed|0)^0x5bd1e995)() < deadShare(t.y)*.9 ? SNAG : 0
+  }
   return {
     group,
     setLod(value) {
@@ -759,11 +795,11 @@ export function forest(initialLod,season) {
       seen = false
     },
     set(list) {
-      const counts = [0,0,0]
-      for (const t of list) counts[t.kind === 1 || t.kind === 2 ? t.kind : 0]++
+      const counts = KINDS.map(() => 0)
+      for (const t of list) counts[kindOf(t)]++
       kinds.forEach((k,i) => { grow(k,counts[i]); k.n = 0 })
       for (const t of list) {
-        const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0, k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
+        const kind = kindOf(t), k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
         const {H,R:Rc,lean} = k.spec, l = r()*lean, la = r()*TAU
         e.set(Math.cos(la)*l,r()*TAU,Math.sin(la)*l,'ZXY')
         q.setFromEuler(e)

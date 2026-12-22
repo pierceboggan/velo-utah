@@ -130,15 +130,22 @@ Reference pixels describe a
 vegetation community, so the resulting agreement measures stand composition rather
 than individual-tree accuracy. There are no independent scrub labels in this sample.
 
-Ground cover, materials, and lighting are generated. Pick the time of day under
-Settings → Lighting. The aerial tiles below still render the distant landscape.
+Ground cover, materials, and lighting are generated. The default Clear midday lighting
+with the Peak fall season matches a September midday on the climb: aspen groves from
+lime to gold, red and orange oak and maple scrub, standing dead conifers, cured tan
+grass, and a cloudless sky. Pick the season and time of day under Settings. The aerial
+tiles below still render the distant landscape, and the season's dry grade cures their
+meadows toward ochre. The road keeps its double yellow and white
+edge lines up to the Empire Pass lodges, then narrows to unmarked, worn asphalt.
 
-Snow poles and some guardrails are approximated from the route and lidar terrain;
-they are not a survey of road safety features. Steep slopes near the road use a
-rock material. To refresh the bundled data, run `node scripts/capture-roadside.js`.
+Snow poles, some guardrails, timber chevrons on tight bends, curve warning signs, and
+the summit rockfall fence are approximated from the route and lidar terrain; they are
+not a survey of road safety features. Steep cuts near the road alternate between dirt
+banks and rock. To refresh the bundled data, run `node scripts/capture-roadside.js`.
 It queries the OpenStreetMap map API for mapped guardrails, traffic signs, road
-tags, bridges and culverts near the built-in routes. The app uses the bundled
-`roadside.json` offline and renders roadside details where lidar is available.
+tags, bridges, culverts, chairlifts and power lines near the built-in routes. The app
+uses the bundled `roadside.json` offline and renders roadside details where lidar is
+available.
 
 With a Google Maps Platform API key, the ride streams
 [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles),

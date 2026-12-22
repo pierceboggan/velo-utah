@@ -56,6 +56,35 @@ test('mapped features are clipped to the window and require lidar heights',() =>
   assert.ok(mapped.rails.every(rail => rail.mapped))
 })
 
+test('capture keeps chairlifts and power lines, and placement maps them',() => {
+  const features = normalizeRoadside([
+    {type:'way',id:30,tags:{aerialway:'chair_lift',name:'Ruby Express'},geometry:[{lon:0,lat:-20},{lon:0,lat:20}]},
+    {type:'way',id:31,tags:{power:'minor_line'},geometry:[{lon:5,lat:-20},{lon:5,lat:20}]},
+    {type:'node',id:32,lon:5,lat:-20,tags:{power:'pole'}},
+    {type:'node',id:33,lon:9,lat:3,tags:{power:'pole'}},
+    {type:'way',id:34,tags:{aerialway:'magic_carpet'},geometry:[{lon:0,lat:0},{lon:1,lat:0}]}
+  ])
+  assert.deepEqual(features.map(f => f.kinds),[['power'],['power'],['aerialway'],['power']])
+  const mapped = mappedRoadside(features,track,{x:5,z:0},30,() => 100)
+  assert.deepEqual(mapped.lines.map(l => l.kind).sort(),['aerialway','power'])
+  assert.deepEqual(mapped.poles.map(p => [p.x,p.z]),[[9,3]])
+})
+
+test('tight bends get chevrons on the outside and one warning sign ahead',() => {
+  const radius = 30, turn = 80
+  const at = d => d<turn ? {x:0,y:2400,z:-d}
+    : {x:radius-radius*Math.cos((d-turn)/radius),y:2400,z:-turn-radius*Math.sin((d-turn)/radius)}
+  const bend = {length:200,at}
+  const {signs,fence} = inferredRoadside(bend,100,100,() => 0,[])
+  const chevrons = signs.filter(s => s.kind === 'chevron'), warnings = signs.filter(s => s.kind === 'curve')
+  assert.ok(chevrons.length>3)
+  assert.ok(chevrons.every(s => Math.hypot(s.x-radius,s.z+turn)>radius))
+  assert.equal(warnings.length,1)
+  assert.equal(fence.length,0)
+  const summit = {length:200,at:d => ({...at(d),y:2950})}
+  assert.equal(inferredRoadside(summit,100,100,() => 0,[]).signs.filter(s => s.kind === 'chevron').length,0)
+})
+
 test('inference requires sustained drop-offs and suppresses mapped overlap',() => {
   const ground = (x,z) => z>=9 ? 97 : 100
   const result = inferredRoadside(track,60,30,ground,[])
