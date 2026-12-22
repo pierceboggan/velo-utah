@@ -151,6 +151,7 @@ test('WebGL context loss checkpoints the ride and redraws before manual resume',
   await page.locator('#power').fill('400')
   await page.getByRole('button',{name:'Start ride',exact:true}).click()
   await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await expect(page.locator('#distance')).not.toHaveText('0.00')
   await page.evaluate(() => {
     const gl = document.querySelector('#scene').getContext('webgl2')
     window.__loseContext = gl.getExtension('WEBGL_lose_context')
@@ -658,6 +659,7 @@ test('workout import follows active ride time and survives route changes', async
   await expect(page.locator('#workoutTarget')).toHaveText('120 W')
   await page.getByRole('button',{name:'Start ride',exact:true}).click()
   await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await expect(page.locator('#workoutProgress')).not.toHaveAttribute('aria-valuenow','0')
   await page.getByRole('button',{name:'Pause',exact:true}).click()
   const step = await page.locator('#workoutStep').textContent()
   await page.waitForTimeout(1200)
@@ -815,4 +817,51 @@ sceneryTest('authored scenery survives lighting cycles and repeated lidar rides'
   expect((await stats()).lighting).toBe('dusk')
   await lighting('midday')
   expect((await stats()).contextLost).toBe(false)
+})
+
+test('ride summary opens after ending a ride and reflects saved route metrics',async ({page}) => {
+  await page.locator('#power').fill('400')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#speed')).not.toHaveText('0.0')
+  await page.getByRole('button',{name:'Pause',exact:true}).click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await page.evaluate(() => window.__veloTest.seek(200))
+  page.once('dialog',dialog => dialog.accept())
+  await page.locator('#endRide').click()
+  await expect(page.locator('#summary')).toBeVisible()
+  await expect(page.locator('#summaryKicker')).toHaveText('RIDE SAVED')
+  await expect(page.locator('#summaryTitle')).toHaveText('Guardsman Pass')
+  await expect(page.locator('#summaryDistance')).not.toHaveText('0.00')
+  await expect(page.locator('#summaryTime')).not.toHaveText('00:00')
+  await expect(page.locator('#summaryPower')).toHaveText('400')
+  await expect(page.locator('#summaryDownload')).toBeVisible()
+  await page.locator('#summaryCloseAction').click()
+  await expect(page.locator('#summary')).toBeHidden()
+})
+
+test('mobile ride HUD keeps the live metrics, route and controls on screen',async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  const boxes = await page.evaluate(() => Object.fromEntries(
+    ['header','stats','map','workout','footer'].map(selector => {
+      const element = document.querySelector(['header','footer'].includes(selector) ? selector : `.${selector}`)
+      const {x,y,width,height} = element.getBoundingClientRect()
+      return [selector,{x,y,width,height}]
+    })
+  ))
+  expect(boxes.header.x).toBeGreaterThanOrEqual(0)
+  expect(boxes.header.x+boxes.header.width).toBeLessThanOrEqual(390)
+  expect(boxes.stats.x+boxes.stats.width).toBeLessThan(boxes.map.x)
+  expect(boxes.map.x+boxes.map.width).toBeLessThanOrEqual(390)
+  expect(boxes.workout.y+boxes.workout.height).toBeLessThan(boxes.footer.y)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const overflowingMetrics = await page.locator('.stat-tile').evaluateAll(tiles => tiles.flatMap(tile => {
+    const value = tile.querySelector('.reading strong').getBoundingClientRect()
+    const card = tile.getBoundingClientRect()
+    return value.right > card.right+1 ? [{label:tile.querySelector(':scope > span').textContent,
+      card:{left:card.left,right:card.right,width:card.width},
+      value:{left:value.left,right:value.right,width:value.width,font:getComputedStyle(tile.querySelector('.reading strong')).fontSize}}] : []
+  }))
+  expect(overflowingMetrics).toEqual([])
+  await expect(page.locator('#profile')).toHaveAttribute('aria-valuenow','0.0')
+  await expect(page.locator('#gradient')).toHaveAttribute('data-gradient',/^(flat|uphill|steep|downhill)$/)
 })
