@@ -60,6 +60,13 @@ and imported GPX tracks show **Route distance left** and **Route gain left** to
 the route finish; GPX imports do not infer a summit. The preview stays visible
 before starting, and all calculations work offline.
 
+In Devices → Ride setup, enable the pace partner and choose a target in W/kg
+before starting. Its blue rider follows the same route physics with your starting
+weight. The map shows its distance ahead or behind. The purple translucent past
+ride companion requires the ride-recording integration; when connected, it
+replays the last completed effort on the same route. Companions run offline,
+pause with your ride, and do not affect your speed or trainer resistance.
+
 Road data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 The adapted road data in `guardsman.json` and `kamas.json`, and the roadside
 data in `roadside.json`, are available under
@@ -78,11 +85,34 @@ where available. Use this for indoor riding only.
 Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
 and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
 each tree sits at a real lidar crown, with its measured height and crown width. The
-2023 Forest Service collection supplies the classified vegetation, and the 2018 statewide
-collections fill gaps. Ground cover, materials, and lighting are generated, so species,
-grass, and rocks are approximations. Pick the time of day under Settings → Lighting. The
-aerial tiles below still render the distant landscape. Run `node scripts/capture-lidar.js`
-to regenerate `lidar/`, about 21 MiB.
+2023 Forest Service collection supplies classified vegetation. It informs the conifer,
+aspen, and scrub render groups through vertical and radial crown profiles and return
+penetration. Sparse crowns lean more on elevation, crown shape, and south-facing slope.
+The 2018 statewide collections fill gaps and use the existing canopy-height rule,
+since their unclassified returns did not support the same scoring. First-return
+intensity is normalized to the source flight's 10th and 90th percentiles and logged
+as a diagnostic. Near conifers have branch
+whorls and crossed sprays; the distant trees use the same simplified mesh as before.
+[See the close-up comparison from below.](docs/conifer-comparison.jpg)
+
+Run `node scripts/capture-lidar.js` to rebuild `lidar/` from USGS 3DEP on AWS. This
+downloads a large set of LAZ files and decodes the 2023 nodes twice. Set `LIDAR_CACHE`
+to a local scratch directory to reuse the LAZ downloads across passes and runs.
+Set `LIDAR_OUTPUT` to a new directory to stage a capture without touching the bundled
+tiles. By default the script stages every tile first and keeps the existing data if
+the new set is missing any previously bundled tile. Tile format is unchanged.
+
+For a stand-level check, run `node scripts/compare-lidar-stands.js <tile-directory> evaluation`.
+The fixed, separate `calibration` and `evaluation` sites use the
+[LANDFIRE 2023 Existing Vegetation Type](https://landfire.gov/node/5878) 30 m map.
+One calibration site sits outside the bundled corridor. It was sampled directly from
+the 2023 flight for calibration. The comparison counts crowns within 22 m of each point.
+Reference pixels describe a
+vegetation community, so the resulting agreement measures stand composition rather
+than individual-tree accuracy. There are no independent scrub labels in this sample.
+
+Ground cover, materials, and lighting are generated. Pick the time of day under
+Settings → Lighting. The aerial tiles below still render the distant landscape.
 
 Snow poles and some guardrails are approximated from the route and lidar terrain;
 they are not a survey of road safety features. Steep slopes near the road use a
@@ -109,20 +139,39 @@ elevation grid. Building outlines come from
 [UGRC Utah Building Footprints](https://gis.utah.gov/products/sgid/location/building-footprints/),
 derived from Microsoft US Building Footprints and OpenStreetMap contributors,
 and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
-Building heights are estimated. The aerial photos show tree canopies and other
-roadside details from above; individual facades lack street-level 3D detail.
-The pavement detail follows the GPS centerline, with estimated road width.
-Captured road tags do not change the pavement. The first online load caches
-about 63 MiB of scenery for offline riding.
+Building heights are estimated, and individual facades lack street-level 3D
+detail. The pavement follows the GPS centerline with an estimated road width.
+Captured road tags do not change the pavement.
 
-To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`
-and `node scripts/capture-buildings.js`. The capture tools use public data
-services. Rides load the locally bundled assets and make no requests to those
-services.
+An outer 3DEP layer extends the bundled landscape to about 15 km from the three
+routes. Its 0.08° tiles use 256 × 256 elevation samples, rendered with fewer
+triangles at distance while retaining shared edges. Aerial tiles blend into
+the wider landscape, and slope lighting follows the selected sky preset.
+Beyond the lidar corridor, a mask derived from NAIP near-infrared imagery
+places batches of distant trees and occasional rocks on steep, exposed ground.
+These silhouettes estimate cover and shape; the mask does not identify
+individual trees, species, or boulders. The outer data adds about 19 MiB to the
+63 MiB cached on the first online load for offline riding.
+
+To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`,
+`node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`
+(with FFmpeg on `PATH` for the landscape capture). The capture tools use public
+data services. Rides load the locally bundled assets and make no requests to
+those services.
 
 Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,
 drivetrain losses and a 9 kg bike. Set rider weight in **Devices**.
+
+An unfinished ride is saved locally during the ride and when paused. After a
+reload it opens paused at the saved position; choose **Resume** to continue.
+Changing routes or selecting **Discard ride** removes the unfinished ride.
+Select **End ride** to keep a partial activity, or finish the route, then use
+**Download FIT**. The latest ended ride stays on this device. FIT files contain
+simulated route position and speed and any available trainer or heart-rate
+readings; manual cadence and power are not sensor readings. Storage limits or
+browser storage errors appear on screen. Clearing browser data removes saved
+rides.
 
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
@@ -191,6 +240,7 @@ grade limits, pause-to-flat behavior, and disconnect handling on hardware.
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
 | `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
+| `landscape-grid.js`, `landscape-detail.js` | Outer terrain coverage and distant vegetation and rock silhouettes |
 | `land.js`, `roadside*.js` | Lidar terrain and roadside detail placement |
 | `terrain.js` | Coarse elevation samples for the fallback skyline |
 | `vite.config.js`, `sw.js` | Production build and offline asset caching |
