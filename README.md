@@ -288,12 +288,19 @@ Service. ANT+ only hardware and proprietary trainer protocols are unsupported.
 Starting or resuming with a trainer requires a power sample less than four
 seconds old. Zero watts is valid. When power stops arriving, the ride pauses
 and keeps its progress. Fresh power makes the trainer ready; press **Resume**
-to continue. After a disconnect, reconnect and wait for fresh power, or select
-**Use manual power** in **Devices** to switch to the slider explicitly.
+to continue. If the trainer disconnects during a ride, the app pauses and
+tries to reconnect for up to 30 seconds. Once fresh power returns, press
+**Resume**. If the trainer stays disconnected, pair it again in **Devices**.
+Choose **Use manual power** in **Devices** to cancel reconnecting and switch
+to the slider.
 
 Enable **Match resistance to grade** to allow trainer control. Virtual physics
-use the full grade; trainer commands are capped at -5% and +10%. Pause and
-confirm the load eases before disconnecting. A lost connection or abrupt app
+use the full grade; trainer commands are capped at -5% and +10%. When
+resistance was enabled before a disconnect, the app requests control again
+and sends flat resistance after reconnecting. The app retries a failed grade
+once if it is still current, skips superseded grades, and disconnects after
+three consecutive unconfirmed grades. Pause and confirm the load eases before
+disconnecting. A lost connection or abrupt app
 exit can prevent a flat command from reaching the trainer. Stop pedaling if
 the load feels wrong and check the trainer before resuming.
 
