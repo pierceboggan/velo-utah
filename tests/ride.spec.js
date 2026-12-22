@@ -9,7 +9,8 @@ const test = base.extend({
   }
 })
 
-test.beforeEach(async ({page}) => {
+test.beforeEach(async ({page},info) => {
+  if (/trainer|disconnect/.test(info.title)) await installTrainer(page)
   await page.goto('/')
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#notice')).toBeHidden()
@@ -34,6 +35,148 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await page.keyboard.press('h')
   await page.keyboard.press('Escape')
   await expect(page.locator('body')).not.toHaveClass('cinema')
+})
+
+async function installTrainer(page) {
+  await page.addInitScript(() => {
+    const sensor = new EventTarget()
+    sensor.startNotifications = async () => sensor
+    const point = new EventTarget()
+    point.startNotifications = async () => point
+    const writes = []
+    point.writeValueWithResponse = async bytes => {
+      writes.push(Array.from(bytes))
+      point.value = new DataView(new Uint8Array([0x80,bytes[0],1]).buffer)
+      point.dispatchEvent(new Event('characteristicvaluechanged'))
+    }
+    const device = new EventTarget()
+    device.name = 'Simulated FTMS'
+    device.gatt = {
+      connect:async () => ({
+        getPrimaryService:async () => ({
+          getCharacteristic:async id => id === 0x2ad2 ? sensor : point
+        })
+      }),
+      disconnect:() => device.dispatchEvent(new Event('gattserverdisconnected'))
+    }
+    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => device}})
+    let timer
+    window.trainer = {
+      power:watts => {
+        const bytes = new Uint8Array(6)
+        const view = new DataView(bytes.buffer)
+        view.setUint16(0,64,true)
+        view.setInt16(4,watts,true)
+        sensor.value = view
+        sensor.dispatchEvent(new Event('characteristicvaluechanged'))
+      },
+      cadence:() => {
+        sensor.value = new DataView(new Uint8Array([4,0,0,0,120,0]).buffer)
+        sensor.dispatchEvent(new Event('characteristicvaluechanged'))
+      },
+      stream:watts => {
+        clearInterval(timer)
+        window.trainer.power(watts)
+        timer = setInterval(() => window.trainer.power(watts),250)
+      },
+      stop:() => clearInterval(timer),
+      disconnect:() => {
+        clearInterval(timer)
+        device.gatt.disconnect()
+      },
+      writes
+    }
+  })
+}
+
+async function simulatedTrainer(page) {
+  await page.locator('#devices').click()
+  await page.locator('#trainer').click()
+  await expect(page.locator('#trainer')).toHaveText('Disconnect')
+}
+
+test('trainer start waits for power and accepts zero watts without auto-starting', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1') || '{"checkpoint":null}').checkpoint)).toBeNull()
+  await page.evaluate(() => window.trainer.cadence())
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await page.evaluate(() => window.trainer.stream(0))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#ride')).toHaveText('Start ride')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await expect(page.locator('#watts')).toHaveText('0')
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+})
+
+test('stale trainer power pauses to flat and requires fresh power and explicit resume', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.locator('#control').check()
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.evaluate(() => window.trainer.stream(400))
+  await page.locator('#ride').click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => window.trainer.stop())
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  const progress = await page.locator('#progress').getAttribute('d')
+  const time = await page.locator('#time').textContent()
+  const checkpoint = () => page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
+  const paused = await checkpoint()
+  expect(paused.events.map(event => event.type)).toEqual(['start','stop'])
+  await expect.poll(() => page.evaluate(() => window.trainer.writes.at(-1))).toEqual([17,0,0,0,0,40,51])
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  expect(await checkpoint()).toEqual(paused)
+  await page.evaluate(() => window.trainer.stream(0))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#time')).toHaveText(time)
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  expect((await checkpoint()).events.map(event => event.type)).toEqual(['start','stop','start'])
+})
+
+test('disconnect keeps trainer mode until reconnect or explicit manual selection', async ({page}) => {
+  await simulatedTrainer(page)
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.evaluate(() => window.trainer.stream(400))
+  await page.locator('#ride').click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => window.trainer.disconnect())
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  const progress = await page.locator('#progress').getAttribute('d')
+  await expect(page.locator('#power')).toBeHidden()
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await expect(page.locator('#notice')).toContainText('Reconnect')
+  await page.locator('#devices').click()
+  await page.locator('#trainer').click()
+  await expect(page.locator('#trainer')).toHaveText('Disconnect')
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#ride').click()
+  await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
+  await page.evaluate(() => window.trainer.stream(400))
+  await expect(page.locator('#notice')).toContainText('Trainer power ready')
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await page.evaluate(() => window.trainer.disconnect())
+  await page.locator('#devices').click()
+  await page.getByRole('button',{name:'Use manual power',exact:true}).click()
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#power').fill('400')
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  await expect(page.locator('#watts')).toHaveText('400')
 })
 
 test('route selection resets the ride and updates the route map', async ({page}) => {
