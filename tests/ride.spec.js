@@ -161,8 +161,8 @@ test('WebGL context loss checkpoints the ride and redraws before manual resume',
   await expect(resume).toBeDisabled()
   await expect(page.locator('#notice')).toContainText('3D graphics interrupted')
   expect((await stats()).contextLost).toBe(true)
-  const checkpoint = await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
-  expect(checkpoint.events.map(event => event.type)).toEqual(['start','stop'])
+  await expect.poll(async () => (await savedCheckpoint(page))?.events.map(event => event.type)).toEqual(['start','stop'])
+  const checkpoint = await savedCheckpoint(page)
   expect(checkpoint.samples.at(-1).distanceMeters).toBeGreaterThan(0)
   const progress = await page.locator('#progress').getAttribute('d')
   await page.locator('body').press('Space')
@@ -328,13 +328,17 @@ async function simulatedTrainer(page) {
   await expect(page.locator('#trainer')).toHaveText('Disconnect')
 }
 
+function savedCheckpoint(page) {
+  return page.evaluate(async () => (await window.__veloTest.loadRideState()).checkpoint)
+}
+
 test('trainer start waits for power and accepts zero watts without auto-starting', async ({page}) => {
   await simulatedTrainer(page)
   await page.getByRole('button',{name:'Close',exact:true}).first().click()
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Start ride')
   await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1') || '{"checkpoint":null}').checkpoint)).toBeNull()
+  expect(await savedCheckpoint(page)).toBeNull()
   await page.evaluate(() => window.trainer.cadence())
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Start ride')
@@ -359,14 +363,13 @@ test('stale trainer power pauses to flat and requires fresh power and explicit r
   await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
   const progress = await page.locator('#progress').getAttribute('d')
   const time = await page.locator('#time').textContent()
-  const checkpoint = () => page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
-  const paused = await checkpoint()
+  const paused = await savedCheckpoint(page)
   expect(paused.events.map(event => event.type)).toEqual(['start','stop'])
   await expect.poll(() => page.evaluate(() => window.trainer.writes.at(-1))).toEqual([17,0,0,0,0,40,51])
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Resume')
   await expect(page.locator('#progress')).toHaveAttribute('d',progress)
-  expect(await checkpoint()).toEqual(paused)
+  expect(await savedCheckpoint(page)).toEqual(paused)
   await page.evaluate(() => window.trainer.stream(0))
   await expect(page.locator('#notice')).toContainText('Trainer power ready')
   await expect(page.locator('#time')).toHaveText(time)
@@ -374,7 +377,7 @@ test('stale trainer power pauses to flat and requires fresh power and explicit r
   await expect(page.locator('#ride')).toHaveText('Resume')
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Pause')
-  expect((await checkpoint()).events.map(event => event.type)).toEqual(['start','stop','start'])
+  expect((await savedCheckpoint(page)).events.map(event => event.type)).toEqual(['start','stop','start'])
 })
 
 test('trainer reconnect restores flat resistance and waits for explicit resume or manual power', async ({page}) => {
@@ -441,8 +444,9 @@ test('imported ride recovers paused and can be ended or discarded', async ({page
     buffer:Buffer.from('<gpx><trk><trkseg><trkpt lat="40.6" lon="-111.5"><ele>2000</ele></trkpt><trkpt lat="40.61" lon="-111.5"><ele>2050</ele></trkpt></trkseg></trk></gpx>')
   })
   await page.locator('#ride').click()
-  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await expect.poll(async () => (await savedCheckpoint(page))?.samples.at(-1)?.elapsedSeconds).toBeGreaterThanOrEqual(5)
   await page.locator('#ride').click()
+  await expect.poll(async () => (await savedCheckpoint(page))?.events.at(-1)?.type).toBe('stop')
   const progress = await page.locator('#progress').getAttribute('d')
   const time = await page.locator('#time').textContent()
   await page.reload()
@@ -477,8 +481,26 @@ test('imported ride recovers paused and can be ended or discarded', async ({page
   await page.locator('#ride').click()
   page.once('dialog',dialog => dialog.accept())
   await page.locator('#discardRide').click()
+  await expect(page.locator('#discardRide')).toBeHidden()
   await page.reload()
   await expect(page.locator('#ride')).toHaveText('Start ride')
+})
+
+test('active ride recovers its committed checkpoint without a final pause', async ({page}) => {
+  await page.evaluate(() => {
+    // Suppress the graceful save on reload to model a tab that exits abruptly.
+    document.addEventListener('visibilitychange',event => event.stopImmediatePropagation(),true)
+    window.addEventListener('pagehide',event => event.stopImmediatePropagation(),true)
+  })
+  await page.locator('#ride').click()
+  await expect.poll(async () => (await savedCheckpoint(page))?.samples.at(-1)?.elapsedSeconds).toBeGreaterThanOrEqual(5)
+  const active = await savedCheckpoint(page)
+  expect(active.events.map(event => event.type)).toEqual(['start'])
+  await page.reload()
+  await expect(page.locator('#ride')).toHaveText('Resume')
+  const recovered = await savedCheckpoint(page)
+  expect(recovered.samples.slice(0,active.samples.length)).toEqual(active.samples)
+  expect(recovered.events).toEqual([...active.events,{timestamp:recovered.samples.at(-1).timestamp,type:'stop'}])
 })
 
 test('GPX import accepts elevations and reports invalid tracks without losing the route', async ({page}) => {

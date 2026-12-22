@@ -230,15 +230,16 @@ On supported browsers, an active ride asks the browser to keep the screen
 awake. Switching away from the tab still pauses the ride. Choose **Resume**
 when you return.
 
-An unfinished ride is saved locally during the ride and when paused. After a
-reload it opens paused at the saved position; choose **Resume** to continue.
+An unfinished ride saves to IndexedDB every five seconds of ride time and when
+paused. After a reload it opens paused at the last saved position; choose
+**Resume** to continue. Existing saved rides move to IndexedDB automatically.
 Changing routes or selecting **Discard ride** removes the unfinished ride.
 Select **End ride** to keep a partial activity, or finish the route, then use
 **Download FIT**. The latest ended ride stays on this device. FIT files contain
 simulated route position and speed and any available trainer or heart-rate
 readings; manual cadence and power are not sensor readings. Storage limits or
-browser storage errors appear on screen. Clearing browser data removes saved
-rides.
+browser storage errors appear on screen. The app asks the browser to keep saved
+rides when it frees up space. Clearing browser data removes them.
 
 ### Workouts
 
