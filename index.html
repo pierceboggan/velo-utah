@@ -38,6 +38,14 @@
     <div class="companion-gap" id="paceGap" hidden></div>
     <div class="companion-gap" id="pastGap" hidden></div>
   </aside>
+  <aside class="panel workout">
+    <button id="workoutChoose">Workout</button>
+    <div id="workoutDisplay" hidden>
+      <small id="workoutName"></small>
+      <strong id="workoutTarget"></strong>
+      <div id="workoutStep"></div>
+    </div>
+  </aside>
   <div id="notice" role="status" hidden></div>
   <footer class="panel">
     <div class="metrics">
@@ -122,6 +130,17 @@
     <label class="import">Import GPX with elevation<input id="file" type="file" accept=".gpx"></label>
     <p id="fileError" role="alert"></p>
     <p>All routes are available offline. Mapped rides use <a href="https://brouter.de/" target="_blank">BRouter</a> and <a href="https://www.openstreetmap.org/copyright" target="_blank">&copy; OpenStreetMap contributors</a>.</p>
+  </dialog>
+  <dialog id="workouts">
+    <form method="dialog"><button aria-label="Close">&times;</button></form>
+    <h2>Workout</h2>
+    <p>Guidance starts when selected and follows active ride time. Selecting a workout restarts it.</p>
+    <label class="row">FTP (watts) <input id="ftp" type="number" min="1" max="2000" step="1" value="200" required></label>
+    <p>Targets are guidance only. Trainer grade control is unchanged.</p>
+    <button id="starter">Start starter session</button>
+    <label class="import">Import a ZWO workout<input id="workoutFile" type="file" accept=".zwo,application/xml,text/xml"></label>
+    <p id="workoutError" role="alert"></p>
+    <button id="workoutClear">Remove workout</button>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>
