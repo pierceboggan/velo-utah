@@ -1,4 +1,4 @@
-import {routes,course,readGPX,advance} from './ride.js'
+import {routes,course,readGPX,advance,draftFactor,smoothReading} from './ride.js'
 import {routePreview,routeRemaining} from './climb.js'
 import {connect,GradeNotConfirmed} from './devices.js'
 import {world} from './world.js'
@@ -58,6 +58,7 @@ let storageBusy = false
 const devices = {}
 const readings = {}
 let trainerMode = false, waitingForPower = false
+let smoothedCadence
 const fresh = (key,now = performance.now()) => now-readings[key]?.at < 4000 ? readings[key].value : undefined
 
 function waitForTrainer() {
@@ -748,7 +749,10 @@ function frame(now) {
   const dt = Math.max(0,Math.min((now-last)/1000,.5))
   last = now
   const watts = trainerMode ? devices.trainer?.connected ? fresh('power',now) : undefined : Number($('power').value)
-  const cadence = trainerMode ? fresh('cadence',now) : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
+  const rawCadence = trainerMode ? fresh('cadence',now) : watts ? Math.round(52+Math.sqrt(watts)*2.4) : 0
+  const cadence = rawCadence === undefined
+    ? (smoothedCadence = undefined)
+    : (smoothedCadence = smoothReading(smoothedCadence,rawCadence,dt))
   if (running && watts === undefined) {
     pause()
     waitForTrainer()
@@ -760,7 +764,9 @@ function frame(now) {
   }
   if (running) {
     const previousTime = ride.time
-    advance(ride,track,watts,$('kg').valueAsNumber,dt)
+    const paceDistance = companions.positions(ride.time).pace
+    const draft = paceDistance === null ? 0 : draftFactor(paceDistance-ride.distance)
+    advance(ride,track,watts,$('kg').valueAsNumber,dt,draft)
     companions.step(track,ride.time-previousTime)
     if (ride.distance >= track.length) {
       pause()
