@@ -162,15 +162,21 @@ async function installTrainer(page) {
     }
     const device = new EventTarget()
     device.name = 'Simulated FTMS'
+    let connections = 0, pairings = 0, available = true
     device.gatt = {
-      connect:async () => ({
-        getPrimaryService:async () => ({
+      connect:async () => {
+        connections++
+        if (!available) throw Error('Trainer is out of range')
+        return {getPrimaryService:async () => ({
           getCharacteristic:async id => id === 0x2ad2 ? sensor : point
-        })
-      }),
+        })}
+      },
       disconnect:() => device.dispatchEvent(new Event('gattserverdisconnected'))
     }
-    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => device}})
+    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => {
+      pairings++
+      return device
+    }}})
     let timer
     window.trainer = {
       power:watts => {
@@ -191,11 +197,14 @@ async function installTrainer(page) {
         timer = setInterval(() => window.trainer.power(watts),250)
       },
       stop:() => clearInterval(timer),
-      disconnect:() => {
+      disconnect:(inRange = true) => {
         clearInterval(timer)
+        available = inRange
         device.gatt.disconnect()
       },
-      writes
+      writes,
+      get connections() { return connections },
+      get pairings() { return pairings }
     }
   })
 }
@@ -255,24 +264,26 @@ test('stale trainer power pauses to flat and requires fresh power and explicit r
   expect((await checkpoint()).events.map(event => event.type)).toEqual(['start','stop','start'])
 })
 
-test('disconnect keeps trainer mode until reconnect or explicit manual selection', async ({page}) => {
+test('trainer reconnect restores flat resistance and waits for explicit resume or manual power', async ({page}) => {
   await simulatedTrainer(page)
+  await page.locator('#control').check()
   await page.getByRole('button',{name:'Close',exact:true}).first().click()
   await page.evaluate(() => window.trainer.stream(400))
   await page.locator('#ride').click()
   await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
-  await page.evaluate(() => window.trainer.disconnect())
+  const before = await page.evaluate(() => {
+    window.trainer.disconnect()
+    return window.trainer.writes.length
+  })
   await expect(page.locator('#ride')).toHaveText('Resume')
   const progress = await page.locator('#progress').getAttribute('d')
   await expect(page.locator('#power')).toBeHidden()
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Resume')
-  await expect(page.locator('#notice')).toContainText('Reconnect')
-  await page.locator('#devices').click()
-  await page.locator('#trainer').click()
-  await expect(page.locator('#trainer')).toHaveText('Disconnect')
-  await page.getByRole('button',{name:'Close',exact:true}).first().click()
-  await page.locator('#ride').click()
+  await expect.poll(() => page.evaluate(() => window.trainer.connections)).toBe(2)
+  expect(await page.evaluate(() => window.trainer.pairings)).toBe(1)
+  await expect.poll(() => page.evaluate(index => window.trainer.writes.slice(index),before))
+    .toEqual([[0],[7],[17,0,0,0,0,40,51]])
   await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
   await page.evaluate(() => window.trainer.stream(400))
   await expect(page.locator('#notice')).toContainText('Trainer power ready')
@@ -280,7 +291,7 @@ test('disconnect keeps trainer mode until reconnect or explicit manual selection
   await expect(page.locator('#ride')).toHaveText('Resume')
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Pause')
-  await page.evaluate(() => window.trainer.disconnect())
+  await page.evaluate(() => window.trainer.disconnect(false))
   await page.locator('#devices').click()
   await page.getByRole('button',{name:'Use manual power',exact:true}).click()
   await page.getByRole('button',{name:'Close',exact:true}).first().click()
