@@ -27,6 +27,7 @@
   <aside class="panel map">
     <button id="choose"><span id="name"></span><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></svg></button>
     <small id="source"></small>
+    <div id="routePreview" class="route-preview" aria-live="polite" aria-atomic="true"></div>
     <svg id="map" viewBox="0 0 240 140" aria-label="Route map, north up">
       <path id="line" fill="none" stroke="#a3c2cf" stroke-width="3" stroke-linejoin="round"/>
       <circle id="finish" r="5" fill="white"/>
@@ -42,7 +43,8 @@
       <div><small>Ride time</small><strong id="time">00:00</strong></div>
       <div><small>Distance</small><strong id="distance">0.00</strong> mi</div>
       <div><small>Climbed</small><strong id="gain">0</strong> ft</div>
-      <div><small>Remaining</small><strong id="remaining"></strong> mi</div>
+      <div><small id="remainingLabel">To summit</small><strong id="remaining"></strong> mi</div>
+      <div><small id="gainRemainingLabel">Gain to summit</small><strong id="gainRemaining"></strong> ft</div>
       <button class="primary" id="ride">Start ride</button>
     </div>
     <div class="ride-actions">
@@ -81,7 +83,7 @@
   <dialog id="routes">
     <form method="dialog"><button aria-label="Close">&times;</button></form>
     <h2>Choose a route</h2>
-    <p>Changing routes discards the current unfinished ride.</p>
+    <p>Changing routes discards the current unfinished ride. Steepest grade is the largest average uphill grade over 100 m of the smoothed route.</p>
     <div id="list"></div>
     <label class="import">Import GPX with elevation<input id="file" type="file" accept=".gpx"></label>
     <p id="fileError" role="alert"></p>
