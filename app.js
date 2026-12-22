@@ -11,6 +11,7 @@ import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
 import {createCompanions} from './companions.js'
+import {installGarage} from './garage.js'
 import {rideAudio} from './ride-audio.js'
 import {soundSettings,soundSettingsKey} from './ride-audio-mix.js'
 
@@ -253,6 +254,10 @@ $('devices').onclick = () => {
   text('error','')
   $('settings').showModal()
 }
+installGarage({
+  dialog:$('garage'),button:$('openGarage'),pause,apply:draw.appearance,
+  level:() => $('scene').dataset.quality,onError:message
+})
 $('workoutChoose').onclick = () => {
   pause()
   text('workoutError','')
@@ -618,7 +623,8 @@ function frame(now) {
   text('grade',grade.toFixed(1)+'%')
   marker('location',d)
   $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
-  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
+  draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
+    cinema:document.body.classList.contains('cinema'),companions:positions})
   if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)
   requestAnimationFrame(frame)
 }

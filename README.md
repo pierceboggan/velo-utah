@@ -233,6 +233,15 @@ time. FTP must also be restored with the ride.
 Press **H** for a closer chase camera with the ride data hidden. **Space**
 starts or pauses the ride in this view. **Esc** brings the data back.
 
+Open **Garage** to pause and preview a new bike and kit. **Save look** applies
+the selection to both chase views and stores it in this browser for offline
+rides. **Cancel** or **Esc** discards the preview. **Reset to defaults** previews
+the original look; save it to keep it. Missing or malformed saved data uses the
+defaults; individual invalid options fall back without clearing valid ones.
+The choices are cosmetic and leave rider weight, ride physics, and trainer
+settings unchanged. Trainer cadence moves the pedals when a fresh reading is
+available; manual power uses an estimated cadence.
+
 ## Bluetooth
 
 Wake the trainer and wear the strap. Close any app controlling the trainer.
@@ -307,7 +316,7 @@ Resume, and confirm the load eases on pause with commands limited to -5%/+10%.
 | `workout.js` | ZWO subset parsing and active-time workout targets |
 | `climb.js` | Sampled route previews and remaining distance and elevation gain |
 | `devices.js` | Web Bluetooth, FTMS trainer control, and heart-rate decoding |
-| `world.js` | Three.js scene, fallback scenery, cyclist, and cameras |
+| `world.js`, `rider.js` | Three.js ride scene, cyclist and bike model, and cameras |
 | `scenery.js`, `scenery-grid.js` | Aerial terrain tiles and mapped buildings |
 | `landscape-grid.js`, `landscape-detail.js` | Outer terrain coverage and distant vegetation and rock silhouettes |
 | `land.js`, `roadside*.js` | Lidar terrain and roadside detail placement |
