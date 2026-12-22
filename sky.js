@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {seasonalSun,weatherFor} from './seasons.js'
 
 // Cinematic atmosphere: analytic single-scatter sky + painterly clouds, sun/shadows, and an HDR post chain
 // (aerial perspective, valley height fog, cloud shadows, bloom, ACES, per-preset grade, vignette, grain).
@@ -115,6 +116,10 @@ void main(){
     p += cloudWarp(p);
     float n = fbm(p)+(texture2D(tNoise,p*9.1+uWind*2.).r-.5)*.07;
     float d = smoothstep(uCloud.x,uCloud.x+.32,n);
+    if (uCloud.w > .5) {
+      vec2 tower = (uCam.xz+dir.xz*t0*1.85)/CS;
+      d = max(d,.82*smoothstep(.48,.70,fbm(tower+cloudWarp(tower))));
+    }
     vec2 sd = uSun.xz/max(length(uSun.xz),1e-3)*(.006+.02*(1.-uSun.y));
     float o1 = smoothstep(uCloud.x,uCloud.x+.32,fbm(p+sd)), o2 = smoothstep(uCloud.x,uCloud.x+.32,fbm(p+sd*2.5));
     float sh = exp(-(o1*1.6+o2*1.2)*(1.+d));
@@ -287,7 +292,7 @@ export function atmosphere(renderer, scene) {
     renderer.render(quad,ortho)
   }
 
-  let preset, lightDir = new T.Vector3(0,1,0)
+  let preset, season, weatherEnabled, lightDir = new T.Vector3(0,1,0)
   const focus = new T.Vector3(), basis = {r:new T.Vector3(),u:new T.Vector3(),f:new T.Vector3()}
   const place = () => {
     const {r,u,f} = basis, texel = 2*SHADOW/sun.shadow.mapSize.x
@@ -304,25 +309,29 @@ export function atmosphere(renderer, scene) {
 
   const v3 = (u,a) => u.value.set(...a)
   const set = name => {
-    const p = P[name] || P.golden
-    preset = name in P ? name : 'golden'
-    const dir = toDir(p.az,p.el)
-    lightDir = toDir(p.az,p.lightEl ?? p.el)
+    preset = Object.hasOwn(P,name) ? name : 'golden'
+    const p = P[preset]
+    const [az,el] = season ? seasonalSun(season,preset,p.az,p.el) : [p.az,p.el]
+    const lightEl = (p.lightEl ?? p.el)+el-p.el
+    const weather = season ? weatherFor(season,weatherEnabled,preset) : 'clear'
+    const snow = weather==='snow', storm = weather==='storm'
+    const dir = toDir(az,el)
+    lightDir = toDir(az,Math.max(lightEl,.5))
     shared.uSun.value.copy(dir)
-    shared.uSunT.value.copy(transmit(p,p.el+p.skyLift))
+    shared.uSunT.value.copy(transmit(p,el+p.skyLift))
     v3(shared.uAmb,p.amb)
     shared.uE.value = p.E; shared.uRay.value = p.ray; shared.uMie.value = p.mie; shared.uG.value = p.g
-    shared.uCloud.value.set(p.cov,p.op,CLOUD_H,1500)
-    const cs = transmit(p,p.el+p.cloudLift).multiplyScalar(p.E*p.cSun)
+    shared.uCloud.value.set(snow ? .22 : storm ? .39 : p.cov,snow ? 1 : p.op,CLOUD_H,storm ? 1 : 0)
+    const cs = transmit(p,el+p.cloudLift).multiplyScalar(p.E*p.cSun*(snow ? .48 : storm ? .72 : 1))
     skyMat.uniforms.uCloudSun.value.copy(cs)
     v3(skyMat.uniforms.uCloudAmb,p.cAmb)
     skyMat.uniforms.uDisc.value = p.disc
     skyMat.uniforms.uCirrus.value = p.cirrus
-    const lt = transmit(p,Math.max(p.lightEl ?? p.el,.5))
+    const lt = transmit(p,Math.max(lightEl,.5))
     const m = Math.max(lt.x,lt.y,lt.z)
     sun.color.setRGB(lt.x/m*p.sunTint[0],lt.y/m*p.sunTint[1],lt.z/m*p.sunTint[2],T.LinearSRGBColorSpace)
-    sun.intensity = p.sun
-    sun.shadow.intensity = p.shadow
+    sun.intensity = p.sun*(snow ? .46 : storm ? .8 : 1)
+    sun.shadow.intensity = p.shadow*(snow ? .4 : 1)
     hemi.color.set(p.hemi[0])
     hemi.groundColor.set(p.hemi[1])
     hemi.intensity = p.hemi[2]
@@ -398,5 +407,10 @@ export function atmosphere(renderer, scene) {
   }
 
   set('golden')
-  return {set,follow,render,quality,sun,dispose,get preset() { return preset }}
+  return {set,follow,render,quality,sun,dispose,get preset() { return preset },
+    setSeason(value,enabled) {
+      season = value
+      weatherEnabled = enabled
+      set(preset)
+    }}
 }

@@ -82,6 +82,14 @@ where available. Use this for indoor riding only.
 
 ### Scenery sources
 
+Open **Devices → Ride setup → Season** to switch between summer, early fall,
+peak fall, early snow, and winter while riding. Auto follows the date in Park
+City. The choice is saved in this browser. Bundled lidar and aerial scenery
+change with the season; Google's photoreal tiles keep their original capture.
+Lighting still controls the time of day. Turn on **Seasonal weather** for
+summer thunderheads at midday and light snow at snowy elevations. Low quality
+keeps the clouds and skips snow particles.
+
 Where USGS 3DEP lidar exists, the ride is built from it: Guardsman Pass, Empire Pass,
 and about half of the Kamas Loop. The terrain is lidar bare earth at about 0.75 m, and
 each tree sits at a real lidar crown, with its measured height and crown width. The

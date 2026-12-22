@@ -5,6 +5,8 @@ import {photoreal} from './photoreal.js'
 import {land, ringFade} from './land.js'
 import {atmosphere} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
+import {resolveSeason,seasonKey,seasonSelection,seasonUniforms,weatherFor,weatherKey} from './seasons.js'
+import {snowfall} from './snowfall.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
 const geoid = -17
@@ -407,16 +409,21 @@ export function world(canvas,onError) {
   const sky = atmosphere(renderer,scene)
   sky.quality(qualities[level])
   sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
+  const seasonal = seasonUniforms()
+  let season = resolveSeason(localStorage.getItem(seasonKey)), weather = localStorage.getItem(weatherKey)==='true'
+  seasonal.set(season)
+  sky.setSeason(season,weather)
+  const snow = snowfall()
   const rider = cyclist()
   const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
-  scene.add(rider.body,pace.body,past.body)
+  scene.add(rider.body,pace.body,past.body,snow.points)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
   let current, peaks, phase = 0, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
-  const photos = scenery(scene,() => { redraw = true })
-  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError)
+  const photos = scenery(scene,() => { redraw = true },seasonal.uniforms)
+  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
   if (terrain) scene.add(terrain.group)
   let previousFrame, warmUntil = performance.now()+5000
   function applyQuality(name) {
@@ -576,11 +583,28 @@ export function world(canvas,onError) {
       const text = live ? real.credits() : ''
       if (credits && credits.textContent!==text) credits.textContent = text
     }
+    const conditions = weatherFor(season,weather,sky.preset)
+    snow.update(now,point.y,season,conditions==='snow',qualities[level],renderer.getPixelRatio())
     sky.render(camera)
+    canvas.dataset.season = season.name
   }
   draw.lighting = name => {
     sky.set(name)
     localStorage.setItem('velo-utah:lighting',name)
+    redraw = true
+  }
+  draw.season = value => {
+    const choice = seasonSelection(value)
+    season = resolveSeason(choice)
+    seasonal.set(season)
+    sky.setSeason(season,weather)
+    localStorage.setItem(seasonKey,choice)
+    redraw = true
+  }
+  draw.weather = enabled => {
+    weather = enabled
+    sky.setSeason(season,weather)
+    localStorage.setItem(weatherKey,String(enabled))
     redraw = true
   }
   draw.quality = name => {
