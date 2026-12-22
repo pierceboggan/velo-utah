@@ -260,7 +260,9 @@ export function atmosphere(renderer, scene) {
   const hemi = new T.HemisphereLight('#fff','#888',1)
   scene.add(sun,sun.target,hemi,dome)
 
-  const target = new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,samples:4,depthTexture:new T.DepthTexture(1,1,T.FloatType)})
+  const depthTexture = new T.DepthTexture(1,1,T.FloatType)
+  depthTexture.format = T.DepthStencilFormat
+  const target = new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,samples:4,stencilBuffer:true,depthTexture})
   const half = {type:T.HalfFloatType,depthBuffer:false}
   const bloom = [0,1,2,3].map(() => new T.WebGLRenderTarget(1,1,half))
   const ortho = new T.OrthographicCamera(-1,1,1,-1,0,1)

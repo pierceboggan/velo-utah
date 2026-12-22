@@ -3,6 +3,7 @@ import {cells, decodeTile, tileMeters} from './lidar-grid.js'
 import {forest} from './trees.js'
 import {cover, terrainMaterial} from './groundcover.js'
 import {tileStream} from './lidar-stream.js'
+import {roadside} from './roadside.js'
 
 const R = 6378137, deg = Math.PI/180
 const files = new Map(Object.entries(import.meta.glob('./lidar/*.lid',{
@@ -68,7 +69,12 @@ export function ringFade(material,uniforms,inside) {
     shader.uniforms.ringRadius = uniforms.ringRadius
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;')
-      .replace('#include <project_vertex>','#include <project_vertex>\nringWorld=(modelMatrix*vec4(transformed,1.)).xyz;')
+      .replace('#include <project_vertex>',`#include <project_vertex>
+        #ifdef USE_INSTANCING
+          ringWorld=(modelMatrix*instanceMatrix[3]).xyz;
+        #else
+          ringWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+        #endif`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>','#include <common>\nvarying vec3 ringWorld;\nuniform vec2 ringCenter;\nuniform float ringRadius;')
       .replace('void main() {',`void main() {
@@ -150,7 +156,8 @@ export function land(invalidate,fallback,initialQuality,onError) {
   ringFade(roadMaterial,uniforms,true)
   let road
   const woods = forest(quality.lod), scatter = cover()
-  group.add(woods.group,scatter.group)
+  const roadsideDetails = roadside()
+  group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
   function* routeIndex(cx,cz,size) {
@@ -186,7 +193,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     const {terrainSize:size,treeReach,maxTrees,coverStride} = settings
     const verts = Math.round(size/step)+1
     let positions = new Float32Array(verts*verts*3)
-    const roadAttr = new Float32Array(verts*verts)
+    const roadAttr = new Float32Array(verts*verts), cutAttr = new Float32Array(verts*verts)
     const ox = center.x-size/2, oz = center.z-size/2
     const [mx0,my0] = toMercator(ox,oz), [mx1] = toMercator(ox+size,oz), [,my1] = toMercator(ox,oz+size)
     const sx = (mx1-mx0)/(verts-1), sy = (my1-my0)/(verts-1)
@@ -206,6 +213,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
         mask[k] = sample(mx,my,'mask',source) ?? 0
         const r = distance(x,z)
         roadAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad,halfRoad+3)
+        cutAttr[k] = 1-T.MathUtils.smoothstep(r,halfRoad+3,halfRoad+18)
         // Tuck the terrain under the pavement so the ribbon never z-fights with the coarser grid.
         positions[3*k+1] -= .45*(1-T.MathUtils.smoothstep(r,halfRoad+.3,halfRoad+1.5))
       }
@@ -276,7 +284,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
       yield
     }
     yield* scatter.build(spots)
-    return {track:course,version:revision,center,positions,roadAttr,canopyAttr,normals,indices:details.indices,
+    return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,normals,indices:details.indices,
       ribbon,uv,idx,trees:trees.slice(0,maxTrees),covered,settings}
   }
 
@@ -287,7 +295,8 @@ export function land(invalidate,fallback,initialQuality,onError) {
     const nextGeometry = new T.BufferGeometry()
     nextGeometry.setIndex(new T.BufferAttribute(next.indices,1))
     for (const [name,array,size] of [
-      ['position',next.positions,3],['normal',next.normals,3],['road',next.roadAttr,1],['canopy',next.canopyAttr,1]
+      ['position',next.positions,3],['normal',next.normals,3],['road',next.roadAttr,1],
+      ['canopy',next.canopyAttr,1],['cut',next.cutAttr,1]
     ]) nextGeometry.setAttribute(name,new T.BufferAttribute(array,size))
     geometry.dispose()
     geometry = terrain.geometry = nextGeometry
@@ -306,6 +315,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     center = next.center
     appliedQuality = next.settings.name
     activeRadius = next.settings.terrainSize/2-10
+    roadsideDetails.update(track,next.d,center,activeRadius,ground)
     uniforms.ringCenter.value.set(center.x,center.z)
     uniforms.ringRadius.value = next.covered ? activeRadius : 0
     built = next.version
@@ -318,6 +328,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
       job?.iterator.return()
       job = undefined
       stream.clear()
+      roadsideDetails.clear()
       track = course
       center = undefined
       appliedQuality = undefined

@@ -324,11 +324,13 @@ function pavement(track,start,elevation,crisp=false) {
   }))
 }
 
-function cyclist() {
+function cyclist(jersey = '#ef572a', ghost = false) {
   const body = new T.Group()
-  const black = '#151d2c', jersey = '#ef572a', skin = '#bf7851'
+  const black = '#151d2c', skin = '#bf7851'
   function part(geometry,color,position) {
-    const obj = new T.Mesh(geometry,new T.MeshStandardMaterial({color,roughness:.78}))
+    const obj = new T.Mesh(geometry,new T.MeshStandardMaterial({
+      color,roughness:.78,transparent:ghost,opacity:ghost ? .55 : 1,depthWrite:!ghost
+    }))
     obj.position.copy(position)
     body.add(obj)
     return obj
@@ -391,7 +393,7 @@ function cyclist() {
       shoe.position.copy(foot)
     }
   })
-  body.children.forEach(part => part.castShadow = true)
+  body.children.forEach(part => part.castShadow = !ghost)
   return {body,pedals}
 }
 
@@ -406,12 +408,13 @@ export function world(canvas,onError) {
   sky.quality(qualities[level])
   sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
   const rider = cyclist()
-  scene.add(rider.body)
+  const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
+  scene.add(rider.body,pace.body,past.body)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
-  let current, peaks, phase = 0, lastDistance, lastCinema, redraw = true, mode
+  let current, peaks, phase = 0, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
   const photos = scenery(scene,() => { redraw = true })
   const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError)
   if (terrain) scene.add(terrain.group)
@@ -438,7 +441,7 @@ export function world(canvas,onError) {
     renderer.setSize(canvas.clientWidth,canvas.clientHeight,false)
     lastDistance = undefined
   }).observe(canvas)
-  function draw(track,d,cadence,dt,cinema) {
+  function draw(track,d,cadence,dt,cinema,companions = {}) {
     const now = performance.now()
     if (selected === 'auto' && dt && !document.hidden && !terrain?.busy && now >= warmUntil) {
       if (previousFrame !== undefined) applyQuality(adaptive.sample(now-previousFrame))
@@ -447,13 +450,17 @@ export function world(canvas,onError) {
       previousFrame = undefined
       if (!dt || document.hidden) { adaptive.reset(); warmUntil = now+5000 }
     }
-    if (!redraw && current === track && d === lastDistance && lastCinema === cinema && (!dt || !cadence)) return
+    if (!redraw && current === track && d === lastDistance && lastCinema === cinema &&
+      companions.pace === lastPace && companions.past === lastPast && (!dt || !cadence)) return
     redraw = false
     const refreshSkyline = current !== track || Math.floor(lastDistance/48) !== Math.floor(d/48)
     lastDistance = d
     lastCinema = cinema
+    lastPace = companions.pace
+    lastPast = companions.past
     const start = Math.floor(d/48)*48
     const point = track.at(d)
+    photos.setCenter(point.x,point.z)
     if (refreshSkyline) photos.update(track,point.x,point.z)
     if (terrain) {
       terrain.update(track,point.x,point.z,d)
@@ -478,7 +485,7 @@ export function world(canvas,onError) {
     if (next !== mode) {
       canvas.dataset.scenery = next
       camera.near = live ? 1 : authored ? .1 : .05
-      camera.far = live ? 20000 : aerial || authored ? 7500 : 1400
+      camera.far = live ? 20000 : aerial || authored ? 16500 : 1400
       camera.updateProjectionMatrix()
     }
     for (const [key,mesh] of chunks) {
@@ -510,7 +517,7 @@ export function world(canvas,onError) {
       else fallback.add(mesh)
     }
     const position = distance => {
-      const {x,y,z} = track.at(distance)
+      const {x,y,z} = track.at(Math.max(0,Math.min(track.length,distance)))
       if (authored) return vec(x,terrain.ground(x,z) ?? photos.elevation(x,z) ?? y,z)
       return vec(x,aerial ? photos.elevation(x,z) ?? photos.elevation(point.x,point.z) : live ? y+roadY-point.y : y,z)
     }
@@ -524,6 +531,20 @@ export function world(canvas,onError) {
     rider.pedals.forEach(move => move(phase))
     rider.body.position.copy(center)
     rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),.018*sin(phase),'YXZ')
+    for (const [cyclist,distance,offset] of [[pace,companions.pace,.25],[past,companions.past,-1.1]]) {
+      cyclist.body.visible = distance != null
+      if (distance == null) continue
+      const direction = position(distance+3).sub(position(distance-3)).normalize()
+      const side = direction.clone().cross(vec(0,1,0)).normalize()
+      const location = position(distance).addScaledVector(side,offset)
+      const routePoint = track.at(distance)
+      if (aerial) location.y = (photos.elevation(location.x,location.z) ?? location.y)+.2
+      if (live) location.y = (probe(location.x,location.z,routePoint.y) ?? location.y)+.05
+      if (authored) location.y = (terrain.ground(location.x,location.z) ?? location.y)+.05
+      cyclist.pedals.forEach(move => move(phase))
+      cyclist.body.position.copy(location)
+      cyclist.body.rotation.set(Math.asin(direction.y),Math.atan2(-direction.x,-direction.z),0,'YXZ')
+    }
     // Photoreal mode sits higher and further back: Google's capture is sharpest from above.
     camera.position.copy(center).addScaledVector(forward,live?(cinema?-7:-8.5):cinema?-4.7:-5.9)
       .addScaledVector(right,cinema?-.2:-.78)
@@ -538,6 +559,7 @@ export function world(canvas,onError) {
     target.y += live?.6:cinema?.91:.14
     camera.lookAt(target)
     sky.follow(camera,center)
+    photos.setLight(sky.sun)
     if (next==='procedural' && (refreshSkyline || mode!=='procedural')) {
       if (peaks) {
         fallback.remove(peaks)

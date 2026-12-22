@@ -364,15 +364,18 @@ export function terrainMaterial() {
       .replace('#include <common>',`#include <common>
 attribute float road;
 attribute float canopy;
+attribute float cut;
 varying vec3 gP;
 varying vec3 gN;
 varying float gRoad;
-varying float gCan;`)
+varying float gCan;
+varying float gCut;`)
       .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
 gP = (modelMatrix*vec4(transformed,1.)).xyz;
 gN = normalize(mat3(modelMatrix)*objectNormal);
 gRoad = road;
-gCan = canopy;`)
+gCan = canopy;
+gCut = cut;`)
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>',`#include <common>
 ${NOISE}
@@ -383,6 +386,7 @@ varying vec3 gP;
 varying vec3 gN;
 varying float gRoad;
 varying float gCan;
+varying float gCut;
 const float gS[6] = float[6](${TILE.map(t => t.toFixed(2)).join(',')});`)
       .replace('#include <map_fragment>',`
 vec3 gNw = normalize(gN);
@@ -390,6 +394,7 @@ vec2 xz = gP.xz;
 float gD = distance(gP,cameraPosition);
 float zSteep = 1.-gNw.y, zCan = gCan, zRoad = gRoad;
 ${ZONES}
+zRock = max(zRock,gCut*smoothstep(.08,.2,zSteep));
 float w[6];
 w[0] = 1.-zGreen; w[1] = zGreen;
 for (int i = 0; i < 2; i++) w[i] *= 1.-zDirt;
