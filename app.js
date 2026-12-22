@@ -2,13 +2,18 @@ import {routes,course,readGPX,advance} from './ride.js'
 import {routePreview,routeRemaining} from './climb.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
-import {presets} from './sky.js'
+import {presets,defaultLighting} from './sky.js'
 import {googleKey,saveGoogleKey} from './photoreal.js'
+import {parseWorkout,workoutAt,starterWorkout} from './workout.js'
 import {qualitySelection} from './quality.js'
+import {seasonKey,seasonSelection,seasons,weatherKey} from './seasons.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
 import {createCompanions} from './companions.js'
+import {installGarage} from './garage.js'
+import {rideAudio} from './ride-audio.js'
+import {soundSettings,soundSettingsKey} from './ride-audio-mix.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -34,9 +39,11 @@ function createWorld() {
   }
 }
 const draw = createWorld()
+const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}`))
 const companions = createCompanions({readLastCompletedTrace})
 let track, ride, running = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
+let workout = null, workoutStart = 0
 let resistance, lastGrade, lastWrite = 0, writing = false
 let storageError = ''
 const devices = {}
@@ -156,6 +163,7 @@ function marker(id,d) {
 
 function reset() {
   ride = {distance:0,time:0,speed:0}
+  workoutStart = 0
   started = false
   companions.start({})
   companionControls(false)
@@ -245,6 +253,41 @@ $('devices').onclick = () => {
   pause()
   text('error','')
   $('settings').showModal()
+}
+installGarage({
+  dialog:$('garage'),button:$('openGarage'),pause,apply:draw.appearance,
+  level:() => $('scene').dataset.quality,onError:message
+})
+$('workoutChoose').onclick = () => {
+  pause()
+  text('workoutError','')
+  $('workouts').showModal()
+}
+function chooseWorkout(selected) {
+  if (!$('ftp').reportValidity()) return false
+  workout = selected
+  workoutStart = ride.time
+  text('workoutName',workout.name)
+  $('workoutDisplay').hidden = false
+  $('workouts').close()
+  return true
+}
+$('starter').onclick = () => chooseWorkout(starterWorkout)
+$('workoutFile').onchange = async event => {
+  const file = event.target.files[0]
+  if (!file) return
+  try {
+    chooseWorkout(parseWorkout(await file.text()))
+    text('workoutError','')
+  } catch (error) {
+    text('workoutError',error.message)
+  }
+  event.target.value = ''
+}
+$('workoutClear').onclick = () => {
+  workout = null
+  $('workoutDisplay').hidden = true
+  $('workouts').close()
 }
 $('paceEnabled').onchange = () => companionControls(started && ride.distance < track.length)
 
@@ -360,6 +403,7 @@ $('manual').onclick = () => {
 function pause() {
   if (!running) return
   running = false
+  audio.stop()
   if (activity) {
     mark('stop')
     checkpoint()
@@ -375,10 +419,35 @@ function cinema(enabled) {
 }
 $('cinema').onclick = () => cinema(!document.body.classList.contains('cinema'))
 for (const {name,label} of presets) $('lighting').add(new Option(label,name))
-$('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
+$('lighting').value = localStorage.getItem('velo-utah:lighting') ?? defaultLighting
 $('lighting').onchange = () => draw.lighting($('lighting').value)
+for (const {name,label} of seasons) $('season').add(new Option(label,name))
+$('season').value = seasonSelection(localStorage.getItem(seasonKey))
+$('season').onchange = () => draw.season($('season').value)
+$('weather').checked = localStorage.getItem(weatherKey)==='true'
+$('weather').onchange = () => draw.weather($('weather').checked)
 $('quality').value = qualitySelection(localStorage.getItem('velo-utah:quality'))
 $('quality').onchange = () => draw.quality($('quality').value)
+let sound = soundSettings()
+try {
+  sound = soundSettings(JSON.parse(localStorage.getItem(soundSettingsKey)))
+} catch (error) {
+  text('soundError',`Could not load sound settings: ${error.message}`)
+}
+$('soundVolume').value = Math.round(sound.volume*100)
+$('soundBalance').value = Math.round(sound.balance*100)
+$('soundMute').checked = sound.muted
+audio.configure(sound)
+for (const id of ['soundVolume','soundBalance','soundMute']) $(id).oninput = event => {
+  sound = soundSettings({volume:$('soundVolume').valueAsNumber/100,
+    balance:$('soundBalance').valueAsNumber/100,muted:$('soundMute').checked})
+  audio.configure(sound,event.isTrusted)
+  try {
+    localStorage.setItem(soundSettingsKey,JSON.stringify(sound))
+  } catch (error) {
+    text('soundError',`Could not save sound settings: ${error.message}`)
+  }
+}
 $('mapsKey').value = googleKey()
 $('mapsKey').onchange = () => {
   saveGoogleKey($('mapsKey').value.trim())
@@ -390,10 +459,10 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') cinema(false)
   if (event.code === 'Space' && (document.body.classList.contains('cinema') || event.target === document.body)) {
     event.preventDefault()
-    $('ride').click()
+    toggleRide(event)
   }
 })
-$('ride').onclick = () => {
+function toggleRide(event) {
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
@@ -406,6 +475,11 @@ $('ride').onclick = () => {
   if (!$('kg').checkValidity()) {
     $('settings').showModal()
     $('kg').reportValidity()
+    return
+  }
+  if (workout && !$('ftp').checkValidity()) {
+    $('workouts').showModal()
+    $('ftp').reportValidity()
     return
   }
   if (!activity && (ride.distance || ride.time)) reset()
@@ -439,10 +513,12 @@ $('ride').onclick = () => {
     companionControls(true)
   }
   running = true
+  if (event.isTrusted) audio.start()
   waitingForPower = false
   if (!storageError) message('')
   text('ride','Pause')
 }
+$('ride').onclick = toggleRide
 $('endRide').onclick = () => {
   pause()
   if (activity && confirm('End this ride and keep it for FIT download?')) complete(false)
@@ -535,6 +611,11 @@ function frame(now) {
   text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
   text('speed',(ride.speed*2.23694).toFixed(1))
   text('time',formatTime(ride.time))
+  if (workout) {
+    const step = workoutAt(workout,ride.time-workoutStart,$('ftp').valueAsNumber)
+    text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
+    text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+  }
   text('distance',miles(d))
   remainingText(d)
   text('gain',feet(point.gain))
@@ -542,7 +623,9 @@ function frame(now) {
   text('grade',grade.toFixed(1)+'%')
   marker('location',d)
   $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
-  draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
+  draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
+    cinema:document.body.classList.contains('cinema'),companions:positions})
+  if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)
   requestAnimationFrame(frame)
 }
 try {

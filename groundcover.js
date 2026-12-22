@@ -1,4 +1,5 @@
 import * as T from 'three'
+import {groundSeasonGLSL,snowGLSL} from './seasons.js'
 
 // Wasatch Back ground: a splatted terrain material (6 procedural layers in one texture array) and
 // instanced ground cover (grass, flowers, sagebrush, litter, rocks) placed from sparse ground samples.
@@ -198,14 +199,14 @@ function grassLayer(seed,soilA,soilB,thatch,blades) {
 }
 
 const LAYERS = [
-  () => grassLayer(11,'#4e4232','#76654b',
-    ['#8a7854','#97845e','#786848','#a08c64','#685a40','#837550'],
-    ['#a38c5c','#937c4e','#ad9668','#856e44','#7a7448','#b39e72','#716240']),
+  () => grassLayer(11,'#5a4a34','#86704e',
+    ['#9a8256','#a88e60','#86704a','#b49a68','#766244','#947c52'],
+    ['#bc9e60','#a88a52','#c8aa6c','#967a48','#8a7c4a','#d0b478','#7e6a42']),
   () => grassLayer(21,'#433f2d','#625c40',
     ['#8a8259','#7a7a4c','#9a8e60','#6b6a44'],
     ['#6f8040','#7d8c48','#61733a','#8e9655','#a39b60','#56682f','#86904c']),
   () => {
-    const A = hex('#6e604e'), B = hex('#8f7f68'), R = hex('#8a6a50'), c2 = [0,0,0]
+    const A = hex('#7a6248'), B = hex('#a08662'), R = hex('#9a6e4c'), c2 = [0,0,0]
     const pal = ['#8a8378','#a29a8c','#7a7064','#b3a58c','#6e6a62','#9c8a70','#c0b39b'].map(hex)
     const S = surface(31,(u,v,c,x,y) => {
       const n = fbm(u,v,5,5,31), red = fbm(u,v,3,3,32)
@@ -230,7 +231,7 @@ const LAYERS = [
     return S
   },
   () => {
-    const A = hex('#7a746a'), B = hex('#9c9486'), tan = hex('#9a8a72'), c2 = [0,0,0]
+    const A = hex('#868178'), B = hex('#aaa396'), tan = hex('#a69478'), c2 = [0,0,0]
     const S = surface(41,(u,v,c,x,y) => {
       const warp = fbm(u,v,3,3,41), b = v+warp*.06
       const strata = pn(.3,b*16,16,42)*.55+pn(.7,b*44,44,43)*.3+pn(u*64,b*90,64,46)*.15
@@ -349,7 +350,7 @@ void gTri(float L,vec3 p,vec3 dx,vec3 dy,vec3 N,float s,out vec4 a,out vec3 pert
 
 // ---------- terrain material ----------
 
-export function terrainMaterial() {
+export function terrainMaterial(season) {
   const G = ground()
   const white = new T.DataTexture(new Uint8Array([255,255,255,255]),1,1)
   white.needsUpdate = true
@@ -359,17 +360,23 @@ export function terrainMaterial() {
   }
   const material = new T.MeshStandardMaterial({roughness:1,metalness:0})
   material.onBeforeCompile = s => {
-    Object.assign(s.uniforms,u)
+    Object.assign(s.uniforms,u,season)
     s.vertexShader = s.vertexShader
       .replace('#include <common>',`#include <common>
 attribute float road;
 attribute float canopy;
 attribute float cut;
+${snowGLSL}
 varying vec3 gP;
 varying vec3 gN;
 varying float gRoad;
 varying float gCan;
-varying float gCut;`)
+varying float gCut;
+varying float gBank;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+gBank = smoothstep(.08,.44,road)*(1.-smoothstep(.48,.92,road));
+gBank *= snowCover((modelMatrix*vec4(position,1.)).xyz,normal.y);
+transformed.y += seasonSnow.z*gBank;`)
       .replace('#include <worldpos_vertex>',`#include <worldpos_vertex>
 gP = (modelMatrix*vec4(transformed,1.)).xyz;
 gN = normalize(mat3(modelMatrix)*objectNormal);
@@ -380,6 +387,8 @@ gCut = cut;`)
       .replace('#include <common>',`#include <common>
 ${NOISE}
 ${TRI}
+${groundSeasonGLSL}
+${snowGLSL}
 uniform sampler2D gTint;
 uniform vec4 gTintR;
 varying vec3 gP;
@@ -387,6 +396,7 @@ varying vec3 gN;
 varying float gRoad;
 varying float gCan;
 varying float gCut;
+varying float gBank;
 const float gS[6] = float[6](${TILE.map(t => t.toFixed(2)).join(',')});`)
       .replace('#include <map_fragment>',`
 vec3 gNw = normalize(gN);
@@ -394,7 +404,10 @@ vec2 xz = gP.xz;
 float gD = distance(gP,cameraPosition);
 float zSteep = 1.-gNw.y, zCan = gCan, zRoad = gRoad;
 ${ZONES}
-zRock = max(zRock,gCut*smoothstep(.08,.2,zSteep));
+// Road cuts alternate between raw tan-brown dirt banks and fractured rock faces.
+float zCutBank = gCut*smoothstep(.08,.2,zSteep), zCutRock = smoothstep(.42,.58,gV(xz/38.+vec2(13,2)));
+zRock = max(zRock,zCutBank*zCutRock);
+zDirt = max(zDirt,zCutBank*(1.-zCutRock));
 float w[6];
 w[0] = 1.-zGreen; w[1] = zGreen;
 for (int i = 0; i < 2; i++) w[i] *= 1.-zDirt;
@@ -465,9 +478,11 @@ if (gTintR.w > .5) {
   gCol = mix(gCol,tcol,inside);
 }
 float gPave = smoothstep(.85,.95,zRoad);
-gCol = mix(gCol,vec3(.085),gPave);
-float gRough = mix(gQ.w,.85,gPave);
-vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave);
+float gSnow = max(snowCover(gP,gNw.y),smoothstep(.02,.4,gBank)*smoothstep(0.,.12,seasonSnow.z))*(1.-gPave);
+vec3 gSnowColor = vec3(.83,.88,.92)*(1.-.24*zCan)*(.93+.07*gQ.w);
+gCol = mix(mix(dryGround(gCol),vec3(.085),gPave),gSnowColor,gSnow);
+float gRough = mix(mix(gQ.w,.85,gPave),.9,gSnow);
+vec3 gPert = gQ.xyz*mix(1.25,.35,smoothstep(8.,120.,gD))*(1.-gPave)*(1.-.78*gSnow);
 diffuseColor.rgb *= gCol;`)
       .replace('#include <roughnessmap_fragment>','float roughnessFactor = roughness*gRough;')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
@@ -580,12 +595,11 @@ function sage(g,r,c,bloom) {
     g.fillStyle = css(pick(r,pal),lit)
     g.beginPath(); g.ellipse(x,y,2.5+r()*3,4+r()*4,r()*TAU,0,TAU); g.fill()
   }
-  if (bloom) for (let i = 0; i < 14; i++) {
-    const x = cx+(r()-.5)*rx*1.5, y = cy-ry*(.6+r()*.3)
-    for (let j = 0; j < 10; j++) {
-      g.fillStyle = css(hex(pick(r,['#b8ad7a','#c4b886','#a89c68'])))
-      g.beginPath(); g.ellipse(x+(r()-.5)*8,y-j*7,3,4,0,0,TAU); g.fill()
-    }
+  // flowering variant is rubber rabbitbrush: grey-green stems under dense yellow late-summer heads
+  if (bloom) for (let i = 0; i < 420; i++) {
+    const a = r()*TAU, d = Math.sqrt(r()), x = cx+Math.cos(a)*rx*.85*d, y = cy-ry*(.35+.55*(1-d))+Math.sin(a)*ry*.18
+    g.fillStyle = css(hex(pick(r,['#e2b62e','#d6a822','#ecc848','#c89a1e','#f0d25a'])),.85+.3*r())
+    g.beginPath(); g.ellipse(x,y,4+r()*4,3+r()*3,r()*TAU,0,TAU); g.fill()
   }
   g.restore()
 }
@@ -629,7 +643,7 @@ function stick(g,r,x,y,a,len,wid) {
 function paintAtlas() {
   const r = rng(4242)
   const [A,g] = canvas(AS)
-  const DRY = [['#7f6c45','#c4ab78'],['#8a7448','#b9a06a'],['#6f6440','#a8915e'],['#8e7a4e','#d0b886'],['#6b6a40','#9f9a62']]
+  const DRY = [['#8a7244','#d4b67a'],['#94784a','#c8a86c'],['#7a6a40','#bca064'],['#9a8050','#dcc08a'],['#7a7244','#b4a468']]
   const GREEN = [['#3f5026','#7d8c48'],['#4a5a2c','#8e9a55'],['#3a4a24','#6f8040'],['#56602f','#a39b60'],['#455428','#86904c']]
   tuft(g,r,CELL.dry,{n:150,base:.06,spread:.55,min:.55,max:.98,droop:.35,wid:7,pal:DRY})
   tuft(g,r,CELL.dryHeads,{n:110,base:.07,spread:.5,min:.6,max:.98,droop:.3,wid:6,pal:DRY,heads:.35})
@@ -893,13 +907,19 @@ vIn = cIn.y > 0. ? smoothstep(cIn.x,cIn.y,cD) : 2.;
 transformed.y *= 1.-vOut*cOut.w;`)
 }
 
-function cardMaterial(atlas,time,out,depth=false) {
+function cardMaterial(atlas,time,out,season,depth=false) {
   const u = {cTime:time,cOut:{value:new T.Vector4(...out)},cIn:{value:new T.Vector2(0,0)}}
   const mat = depth
     ? new T.MeshDepthMaterial({map:atlas,alphaTest:.5,depthPacking:T.RGBADepthPacking})
     : new T.MeshStandardMaterial({map:atlas,vertexColors:true,alphaTest:.5,alphaToCoverage:true,side:T.DoubleSide,roughness:.9,metalness:0})
   mat.onBeforeCompile = s => {
-    fadeVertex(s,u,'attribute vec2 aCell;\nattribute float aWind;')
+    fadeVertex(s,{...u,...season},`attribute vec2 aCell;
+attribute float aWind;
+varying float cSnowHide;
+${snowGLSL}`)
+    s.vertexShader = s.vertexShader.replace('vOut = smoothstep',`cSnowHide = 1.-step(
+  snowCover(cB.xyz,1.)*.97,fract(sin(dot(cB.xz,vec2(.127,.419)))*4375.13));
+vOut = smoothstep`)
     s.vertexShader = s.vertexShader
       .replace('#include <uv_vertex>',`#include <uv_vertex>
 vMapUv = aCell+1./${AS}.+uv*(.25-2./${AS}.);`)
@@ -912,10 +932,15 @@ mvPosition.xz += cW*aWind*cSz;
 mvPosition = modelViewMatrix*mvPosition;
 gl_Position = projectionMatrix*mvPosition;`)
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>','#include <common>\nvarying float vOut;\nvarying float vIn;')
-      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\n'+DITHER)
+      .replace('#include <common>',`#include <common>
+varying float vOut;
+varying float vIn;
+varying float cSnowHide;
+${groundSeasonGLSL}`)
+      .replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif (cSnowHide > .5) discard;\n'+DITHER)
     if (depth) return
     s.fragmentShader = s.fragmentShader
+      .replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb = dryGround(diffuseColor.rgb);')
       .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 #ifdef DOUBLE_SIDED
 normal *= faceDirection;
@@ -985,7 +1010,7 @@ const BANDS = {
   pebble:{hi:26,out:[14,22,0,0]}
 }
 
-export function cover() {
+export function cover(season) {
   const G = ground(), atlas = paintAtlas(), time = {value:0}
   const group = new T.Group()
   group.name = 'groundcover'
@@ -996,8 +1021,8 @@ export function cover() {
     const b = BANDS[name]
     return {name,geometry,material,lo:b.lo||0,hi:b.hi,cell:!!o.cell,shadow:!!o.shadow,depth:o.depth,mesh:null,bit:o.bit||1}
   }
-  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out),{cell:true,...o})
-  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,true)
+  const cards = (name,geo,o) => mk(name,geo,cardMaterial(atlas,time,BANDS[name].out,season),{cell:true,...o})
+  const sageDepth = cardMaterial(atlas,time,BANDS.sage.out,season,true)
   const kinds = {
     grass:{lods:[cards('grass',tuftGeo())]},
     sage:{lods:[cards('sage',sageGeo(),{shadow:true,depth:sageDepth})]},
@@ -1157,7 +1182,7 @@ export function cover() {
               const sz0 = s0*.7+vn(x/6,z/6)*.3
               if (sz0 > .55 && R() < (sz0-.55)*2.4*open*(1-Z.green*.6)) {
                 const dx = R()-.5, dz = R()-.5, s = .55+R()*.75, b = .85+R()*.3
-                plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3 ? CELL.sageBloom : CELL.sage)
+                plant(sage,x+dx,y0+gx*dx+gz*dz-.06*s,z+dz,s*(1+R()*.3),s*(.75+R()*.3),R()*TAU,b*.98,b,b*(.96+R()*.08),R() < .3+.4*smooth(.02,.15,road) ? CELL.sageBloom : CELL.sage)
                 nG = Math.min(nG,1)
               }
             }

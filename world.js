@@ -3,8 +3,12 @@ import {parkCityTerrain} from './terrain.js'
 import {scenery} from './scenery.js'
 import {photoreal} from './photoreal.js'
 import {land, ringFade} from './land.js'
-import {atmosphere} from './sky.js'
+import {atmosphere,defaultLighting} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
+import {createRider} from './rider.js'
+import {advanceCrank,advanceWheel,standingEffort} from './rider-motion.js'
+import {resolveSeason,seasonKey,seasonSelection,seasonUniforms,weatherFor,weatherKey} from './seasons.js'
+import {snowfall} from './snowfall.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
 const geoid = -17
@@ -216,6 +220,7 @@ function mountains(track,center) {
 function roadside(track,start) {
   const land = landscape()
   const trees = plants(foliage), shrubs = plants(ferns)
+  const crowns = []
   let previous
   for (let d=start;d<=start+48;d+=3) {
     const center = track.at(d), before = track.at(d-4), after = track.at(d+4)
@@ -250,7 +255,9 @@ function roadside(track,start) {
         const density = (.35+.2*sin(d/43)+.16*cos(d/19))*(1-.95*meadow)
         if (noise(seed*7+j) < density) {
           const h = 9+noise(seed*13+j)*17
-          trees.add(point(side*x,y-.7),h,h*.235,seed+j)
+          const tree = point(side*x,y-.7)
+          trees.add(tree,h,h*.235,seed+j)
+          crowns.push({x:tree.x,z:tree.z,kind:0})
           land.cone(point(side*x,y-1),h*.018,h*.83,'#493327',9)
           land.cone(point(side*x,y-.55),h*.034,2.2,'#473428',9)
         }
@@ -274,6 +281,7 @@ function roadside(track,start) {
     previous = row
   }
   const mesh = land.mesh(true)
+  mesh.userData.crowns = crowns
   mesh.add(trees.mesh(),shrubs.mesh())
   return mesh
 }
@@ -406,17 +414,24 @@ export function world(canvas,onError) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(50,1,.05,1400)
   const sky = atmosphere(renderer,scene)
   sky.quality(qualities[level])
-  sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
-  const rider = cyclist()
+  sky.set(localStorage.getItem('velo-utah:lighting') ?? defaultLighting)
+  const seasonal = seasonUniforms()
+  let season = resolveSeason(localStorage.getItem(seasonKey)), weather = localStorage.getItem(weatherKey)==='true'
+  seasonal.set(season)
+  sky.setSeason(season,weather)
+  const snow = snowfall()
+  const rider = createRider()
+  rider.quality(qualities[level])
   const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
-  scene.add(rider.body,pace.body,past.body)
+  scene.add(rider.body,pace.body,past.body,snow.points)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
-  let current, peaks, phase = 0, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
-  const photos = scenery(scene,() => { redraw = true })
-  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError)
+  let current, peaks, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
+  let phase = .75, roll = 0, stand = 0, look = 0, effort = 0
+  const photos = scenery(scene,() => { redraw = true },seasonal.uniforms)
+  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
   if (terrain) scene.add(terrain.group)
   let previousFrame, warmUntil = performance.now()+5000
   function applyQuality(name) {
@@ -426,6 +441,7 @@ export function world(canvas,onError) {
     const config = qualities[level]
     renderer.setPixelRatio(Math.min(devicePixelRatio,config.pixelRatio))
     sky.quality(config)
+    rider.quality(config)
     terrain?.setQuality(config)
     adaptive.reset()
     previousFrame = undefined
@@ -441,7 +457,7 @@ export function world(canvas,onError) {
     renderer.setSize(canvas.clientWidth,canvas.clientHeight,false)
     lastDistance = undefined
   }).observe(canvas)
-  function draw(track,d,cadence,dt,cinema,companions = {}) {
+  function draw(track,d,{cadence,dt,grade,watts,cinema,companions}) {
     const now = performance.now()
     if (selected === 'auto' && dt && !document.hidden && !terrain?.busy && now >= warmUntil) {
       if (previousFrame !== undefined) applyQuality(adaptive.sample(now-previousFrame))
@@ -450,10 +466,13 @@ export function world(canvas,onError) {
       previousFrame = undefined
       if (!dt || document.hidden) { adaptive.reset(); warmUntil = now+5000 }
     }
+    const targetStand = standingEffort(cadence,grade,watts)
     if (!redraw && current === track && d === lastDistance && lastCinema === cinema &&
-      companions.pace === lastPace && companions.past === lastPast && (!dt || !cadence)) return
+      companions.pace === lastPace && companions.past === lastPast &&
+      (!dt || (!cadence && stand < .001 && effort < .001))) return
     redraw = false
     const refreshSkyline = current !== track || Math.floor(lastDistance/48) !== Math.floor(d/48)
+    const traveled = current === track && Number.isFinite(lastDistance) ? Math.max(0,d-lastDistance) : 0
     lastDistance = d
     lastCinema = cinema
     lastPace = companions.pace
@@ -527,10 +546,16 @@ export function world(canvas,onError) {
     if (aerial) center.y = (photos.elevation(center.x,center.z) ?? center.y)+.2
     if (live) center.y = (probe(center.x,center.z,point.y) ?? roadY)+.05
     if (authored) center.y = (terrain.ground(center.x,center.z) ?? center.y)+.05
-    phase += dt*cadence*PI/30
-    rider.pedals.forEach(move => move(phase))
+    phase = advanceCrank(phase,cadence,dt)
+    roll = advanceWheel(roll,traveled)
+    const blend = 1-Math.exp(-7*dt)
+    stand += (targetStand-stand)*blend
+    effort += (Number(cadence > 0)-effort)*blend
+    look = (look+dt*1.3)%(2*PI)
+    const ahead = position(d+12).sub(position(d+3)).normalize()
+    rider.pose(phase,-roll,stand,look,ahead.dot(right),effort)
     rider.body.position.copy(center)
-    rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),.018*sin(phase),'YXZ')
+    rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),0,'YXZ')
     for (const [cyclist,distance,offset] of [[pace,companions.pace,.25],[past,companions.past,-1.1]]) {
       cyclist.body.visible = distance != null
       if (distance == null) continue
@@ -576,11 +601,38 @@ export function world(canvas,onError) {
       const text = live ? real.credits() : ''
       if (credits && credits.textContent!==text) credits.textContent = text
     }
+    const conditions = weatherFor(season,weather,sky.preset)
+    snow.update(now,point.y,season,conditions==='snow',qualities[level],renderer.getPixelRatio())
     sky.render(camera)
+    canvas.dataset.season = season.name
+  }
+  draw.soundTrees = () => {
+    if (mode === 'authored') return terrain.soundTrees
+    if (mode !== 'procedural') return []
+    const chunk = Math.floor(lastDistance/48)*48
+    return [chunk-48,chunk,chunk+48,chunk+96].flatMap(key => chunks.get(key)?.userData.crowns ?? [])
   }
   draw.lighting = name => {
     sky.set(name)
     localStorage.setItem('velo-utah:lighting',name)
+    redraw = true
+  }
+  draw.appearance = settings => {
+    rider.appearance(settings)
+    redraw = true
+  }
+  draw.season = value => {
+    const choice = seasonSelection(value)
+    season = resolveSeason(choice)
+    seasonal.set(season)
+    sky.setSeason(season,weather)
+    localStorage.setItem(seasonKey,choice)
+    redraw = true
+  }
+  draw.weather = enabled => {
+    weather = enabled
+    sky.setSeason(season,weather)
+    localStorage.setItem(weatherKey,String(enabled))
     redraw = true
   }
   draw.quality = name => {

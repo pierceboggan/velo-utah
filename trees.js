@@ -10,7 +10,6 @@ const R = {
   aspenBark:[0,1024,512,1024], conBark:[512,1024,256,1024], oakBark:[768,1024,256,1024],
   aspenMass:[1024,1024,512,512], oakMass:[1536,1024,512,512], conMass:[1024,1536,1024,512]
 }
-const LOD = [38,46]
 const TAU = Math.PI*2
 const V = (x=0,y=0,z=0) => new T.Vector3(x,y,z)
 const UP = V(0,1,0)
@@ -367,7 +366,7 @@ function builder() {
   const p = [], n = [], u = [], c = [], a = [], ix = []
   return {
     get count() { return p.length/3 },
-    vert(v,nn,uv,ao,aux) { p.push(v.x,v.y,v.z); n.push(nn.x,nn.y,nn.z); u.push(...uv); c.push(ao,ao,ao); a.push(...aux) },
+    vert(v,nn,uv,ao,aux,leafSeed=0) { p.push(v.x,v.y,v.z); n.push(nn.x,nn.y,nn.z); u.push(...uv); c.push(ao,ao,ao); a.push(...aux,leafSeed) },
     tri(i,j,k) { ix.push(i,j,k) },
     build() {
       const g = new T.BufferGeometry()
@@ -375,7 +374,7 @@ function builder() {
       g.setAttribute('normal',new T.Float32BufferAttribute(n,3))
       g.setAttribute('uv',new T.Float32BufferAttribute(u,2))
       g.setAttribute('color',new T.Float32BufferAttribute(c,3))
-      g.setAttribute('aux',new T.Float32BufferAttribute(a,3))
+      g.setAttribute('aux',new T.Float32BufferAttribute(a,4))
       g.setIndex(ix)
       g.computeBoundingSphere()
       return g
@@ -385,11 +384,12 @@ function builder() {
 
 function card(m,o,du,dv,len,wid,key,segs,bend,shade) {
   const b = m.count
+  const leafSeed = rng(b+1)()
   for (let i = 0; i <= segs; i++) for (let j = 0; j < 2; j++) {
     const s = i/segs, v = o.clone().addScaledVector(du,len*s).addScaledVector(dv,wid*(j-.5))
     if (bend) v.add(bend(s))
     const [nn,ao,aux] = shade(v)
-    m.vert(v,nn,uvr(key,s,j),ao,aux)
+    m.vert(v,nn,uvr(key,s,j),ao,aux,leafSeed)
   }
   for (let i = 0; i < segs; i++) { const k = b+i*2; m.tri(k,k+1,k+3); m.tri(k,k+3,k+2) }
 }
@@ -511,7 +511,7 @@ function aspen(far) {
   pts.seg = 1.75
   const sway = v => [0,.15*Math.pow(clamp(v.y/H),2),0]
   tube(m,pts,rad,far ? 4 : 9,'aspenBark',v => [(.62+.38*smooth(0,1.5,v.y))*(v.y > H*.45 ? .75 : 1),sway(v)])
-  if (!far) for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 9; i += far ? 3 : 1) {
     const y = H*(.42+.45*i/9+r()*.04), az = r()*TAU, el = .55+r()*.5, len = Rc*(.5+r()*.5)*(1.1-.4*i/9)
     const o = V(0,y,0).add(bend(y)), d = V(Math.cos(az)*Math.cos(el),Math.sin(el),Math.sin(az)*Math.cos(el))
     const mid = o.clone().addScaledVector(d,len*.5).add(V(0,len*.06,0)), end = o.clone().addScaledVector(d,len)
@@ -543,21 +543,51 @@ function oak(far) {
   return m.build()
 }
 
+// Standing dead conifer: a weathered grey spar with a broken top and short bare limbs.
+function snag(far) {
+  const m = builder(), r = rng(far ? 43 : 41), H = 16
+  const sway = v => [0,.02*Math.pow(clamp(v.y/H),2),0]
+  const pts = [], rad = []
+  for (let y = 0; y <= H+.01; y += far ? H/2 : 2) { pts.push(V(.05*Math.sin(y*.4),y,0)); rad.push(.26*(1-.8*y/H)+.1*Math.exp(-y*2)) }
+  pts.seg = 4
+  tube(m,pts,rad,far ? 4 : 7,'oakBark',v => [.75+.25*smooth(0,3,v.y),sway(v)])
+  const limbs = far ? 6 : 26
+  for (let i = 0; i < limbs; i++) {
+    const t = .25+.7*i/limbs+r()*.03, y = H*t, az = r()*TAU, len = (.4+r()*.9)*(1.25-t)*(r() < .25 ? .35 : 1)
+    const droop = -.15-r()*.5, o = V(0,y,0)
+    const d = V(Math.cos(az)*Math.cos(droop),Math.sin(droop),Math.sin(az)*Math.cos(droop))
+    tube(m,[o,o.clone().addScaledVector(d,len)],[.045*(1.2-t),.01],3,'oakBark',v => [.8,sway(v)])
+  }
+  return m.build()
+}
+
 // ---------- material ----------
 
-function treeShader(s) {
+function treeShader(s,depth=false) {
   Object.assign(s.uniforms,this.userData.u)
   s.vertexShader = s.vertexShader
     .replace('#include <common>',`#include <common>
-attribute vec3 aux;
+attribute vec4 aux;
 uniform float tTime;
 uniform vec2 tLod;
+uniform float tKind;
+uniform vec2 seasonLeaves;
 varying float vFade;
-varying float vLeaf;`)
+varying float vLeaf;
+varying float vLeafDrop;
+varying float vGrove;`)
     .replace('#include <begin_vertex>',`#include <begin_vertex>
 vec4 tBase = modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.);
 vFade = smoothstep(tLod.x,tLod.y,distance(tBase.xyz,cameraPosition));
 vLeaf = aux.x;
+vLeafDrop = 0.;
+vGrove = 0.;
+if (tKind > .5 && aux.x > .5) {
+  float tKeep = tKind < 1.5 ? seasonLeaves.x : seasonLeaves.y;
+  vLeafDrop = step(tKeep,fract(aux.w+dot(tBase.xz,vec2(.278,.141))));
+  vec2 tCell = floor((tBase.xz+4.*sin(tBase.zx*.09))/44.);
+  vGrove = fract(sin(dot(mod(tCell,289.),vec2(12.9898,78.233)))*4375.13);
+}
 float tPh = dot(tBase.xz,vec2(.071,.053));
 transformed.xz += aux.y*vec2(sin(tTime*.83+tPh)+.4*sin(tTime*2.1+tPh*1.9),cos(tTime*.71+tPh*1.3)+.4*sin(tTime*1.7+tPh*.7));
 transformed += aux.z*sin(tTime*11.+dot(position,vec3(7.1,5.3,6.7)))*normalize(normal+vec3(.3,0.,.2));`)
@@ -569,11 +599,34 @@ vColor.rgb = color.rgb*mix(vec3(1.),instanceColor.rgb,aux.x);
     .replace('#include <common>',`#include <common>
 uniform float tFar;
 uniform float tTrans;
+uniform float tKind;
+uniform vec2 seasonColor;
 varying float vFade;
-varying float vLeaf;`)
+varying float vLeaf;
+varying float vLeafDrop;
+varying float vGrove;`)
     .replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+if (vLeafDrop > .5) discard;
+${depth ? '' : `
 float tN = fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
-if (tFar > .5 ? tN >= vFade : tN < vFade) discard;`)
+if (tFar > .5 ? tN >= vFade : tN < vFade) discard;`}`)
+  if (depth) return
+  s.fragmentShader = s.fragmentShader
+    .replace('#include <color_fragment>',`#include <color_fragment>
+if (vLeaf > .5 && tKind > .5) {
+  bool aspen = tKind < 1.5;
+  float change = aspen ? seasonColor.x : seasonColor.y;
+  float fallAmount = smoothstep(0.,1.,change*1.65-vGrove*.65);
+  // Aspen clones turn as a patchwork from lime through yellow-green to deep gold; a few hold green at peak.
+  if (aspen && fract(vGrove*7.13) < .1) fallAmount *= .4;
+  vec3 fall = aspen
+    ? (vGrove < .35
+      ? mix(vec3(.62,.84,.16),vec3(.86,.86,.12),vGrove/.35)
+      : mix(vec3(1.,.76,.10),vec3(1.,.55,.035),(vGrove-.35)/.65))
+    : mix(vec3(.91,.34,.062),vec3(.69,.085,.044),vGrove);
+  float leafLight = dot(diffuseColor.rgb,vec3(.2126,.7152,.0722));
+  diffuseColor.rgb = mix(diffuseColor.rgb,fall*min(leafLight*2.35,.90),fallAmount);
+}`)
     .replace('#include <normal_fragment_begin>',`#include <normal_fragment_begin>
 #ifdef DOUBLE_SIDED
 normal *= faceDirection;
@@ -598,10 +651,15 @@ reflectedLight.indirectSpecular *= .3;
 const KINDS = [
   {H:20,R:3.4,make:conifer,color:'#ffffff',lean:.035,trans:.3},
   {H:14,R:2.3,make:aspen,color:'#ffffff',lean:.06,trans:1},
-  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7}
+  {H:4,R:2.4,make:oak,color:'#ffffff',lean:0,trans:.7},
+  {H:16,R:2.6,make:snag,color:new T.Color(2,2,2.1),lean:.05,trans:0}
 ]
+const SNAG = 3
 
-export function forest(initialLod = LOD) {
+// Standing dead conifers thicken from the Empire Pass climb to the summit.
+const deadShare = y => .025+.05*smooth(2380,2650,y)
+
+export function forest(initialLod,season) {
   let lod = [...initialLod]
   const atlas = paintAtlas()
   const group = new T.Group()
@@ -609,13 +667,20 @@ export function forest(initialLod = LOD) {
   const time = {value:0}
   const cam = V(), last = V(), inv = new T.Matrix4()
   let seen = false, pending = null
-  const kinds = KINDS.map(spec => {
+  const kinds = KINDS.map((spec,kind) => {
     const lods = [0,1].map(far => {
       const material = new T.MeshStandardMaterial({map:atlas,color:spec.color,vertexColors:true,alphaTest:.5,
         alphaToCoverage:true,side:T.DoubleSide,roughness:.88,metalness:0})
-      material.userData.u = {tTime:time,tLod:{value:new T.Vector2(...lod)},tFar:{value:far},tTrans:{value:spec.trans}}
-      material.onBeforeCompile = treeShader
-      return {geometry:spec.make(!!far),material,mesh:null}
+      material.userData.u = {...season,tTime:time,tLod:{value:new T.Vector2(...lod)},tFar:{value:far},
+        tTrans:{value:spec.trans},tKind:{value:kind}}
+      material.onBeforeCompile = shader => treeShader.call(material,shader)
+      const depth = !far && kind ? new T.MeshDepthMaterial({map:atlas,alphaTest:.5,
+        side:T.DoubleSide,depthPacking:T.RGBADepthPacking}) : undefined
+      if (depth) {
+        depth.userData.u = material.userData.u
+        depth.onBeforeCompile = shader => treeShader.call(depth,shader,true)
+      }
+      return {geometry:spec.make(!!far),material,depth,mesh:null}
     })
     return {spec,lods,cap:0,n:0,mat:null,col:null,pos:null}
   })
@@ -638,6 +703,7 @@ export function forest(initialLod = LOD) {
       mesh.count = 0
       mesh.frustumCulled = false
       mesh.castShadow = !far
+      if (l.depth) mesh.customDepthMaterial = l.depth
       mesh.receiveShadow = true
       mesh.onBeforeShadow = sync
       mesh.onBeforeRender = sync
@@ -696,7 +762,7 @@ export function forest(initialLod = LOD) {
   const tints = [
     (r,t,o) => {
       const b = .8+r()*.4, h = r()-.5
-      if (r() < .025) return [2.1*b,1.05*b,.7*b]
+      if (r() < deadShare(t.y)) return [8*b,2.2*b,1.3*b]
       o[0] = b*(1-.12*h); o[1] = b*(1+.03*h); o[2] = b*(1+.16*h)
       return o
     },
@@ -709,9 +775,18 @@ export function forest(initialLod = LOD) {
       const b = .8+r()*.35, maple = r() < .2
       o[0] = b*(maple ? 1.12 : 1); o[1] = b*(maple ? 1.08 : 1); o[2] = b*(maple ? .8 : .95)
       return o
+    },
+    (r,t,o) => {
+      o[0] = o[1] = o[2] = .85+r()*.3
+      return o
     }
   ]
   const tint = [0,0,0]
+  const kindOf = t => {
+    const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0
+    if (kind) return kind
+    return rng((t.seed|0)^0x5bd1e995)() < deadShare(t.y)*.9 ? SNAG : 0
+  }
   return {
     group,
     setLod(value) {
@@ -720,11 +795,11 @@ export function forest(initialLod = LOD) {
       seen = false
     },
     set(list) {
-      const counts = [0,0,0]
-      for (const t of list) counts[t.kind === 1 || t.kind === 2 ? t.kind : 0]++
+      const counts = KINDS.map(() => 0)
+      for (const t of list) counts[kindOf(t)]++
       kinds.forEach((k,i) => { grow(k,counts[i]); k.n = 0 })
       for (const t of list) {
-        const kind = t.kind === 1 || t.kind === 2 ? t.kind : 0, k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
+        const kind = kindOf(t), k = kinds[kind], i = k.n++, r = rng((t.seed|0)*2654435761)
         const {H,R:Rc,lean} = k.spec, l = r()*lean, la = r()*TAU
         e.set(Math.cos(la)*l,r()*TAU,Math.sin(la)*l,'ZXY')
         q.setFromEuler(e)
@@ -738,7 +813,9 @@ export function forest(initialLod = LOD) {
     },
     dispose() {
       group.removeFromParent()
-      for (const k of kinds) for (const l of k.lods) { l.mesh?.dispose(); l.geometry.dispose(); l.material.dispose() }
+      for (const k of kinds) for (const l of k.lods) {
+        l.mesh?.dispose(); l.geometry.dispose(); l.material.dispose(); l.depth?.dispose()
+      }
       hook.geometry.dispose()
       hook.material.dispose()
       atlas.dispose()

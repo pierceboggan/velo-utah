@@ -1,4 +1,5 @@
 import {test as base,expect} from '@playwright/test'
+import {readFile} from 'node:fs/promises'
 
 const test = base.extend({
   page:async ({page},use) => {
@@ -11,6 +12,16 @@ const test = base.extend({
 
 test.beforeEach(async ({page},info) => {
   if (/trainer|disconnect/.test(info.title)) await installTrainer(page)
+  if (info.title.startsWith('ride audio')) await page.addInitScript(() => {
+    localStorage.setItem('velo-utah:quality','low')
+    const NativeAudioContext = window.AudioContext
+    window.AudioContext = class extends NativeAudioContext {
+      constructor() {
+        super()
+        window.rideAudioContext = this
+      }
+    }
+  })
   await page.goto('/')
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
   await expect(page.locator('#notice')).toBeHidden()
@@ -35,6 +46,78 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await page.keyboard.press('h')
   await page.keyboard.press('Escape')
   await expect(page.locator('body')).not.toHaveClass('cinema')
+})
+
+test('garage previews, cancels and saves a look without losing progress, including offline', async ({page,context}) => {
+  test.setTimeout(240000)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  const open = page.getByRole('button',{name:'Garage'})
+  const dialog = page.getByRole('dialog',{name:'Garage'})
+  const frame = dialog.getByRole('combobox',{name:'Frame',exact:true})
+  await page.getByRole('button',{name:'Start ride'}).click()
+  await expect(page.locator('#time')).not.toHaveText('00:00')
+  await open.click()
+  const pausedTime = await page.locator('#time').innerText()
+  await expect(frame).toBeFocused()
+  await expect(frame).toHaveValue('endurance')
+  const preview = dialog.getByRole('img',{name:'3D preview of your bike and kit'})
+  const initial = await preview.screenshot()
+  await frame.press('End')
+  await dialog.getByLabel('Wheel depth').selectOption('deep')
+  await dialog.getByLabel('Jersey',{exact:true}).fill('#24bb89')
+  await expect.poll(async () => (await preview.screenshot()).equals(initial)).toBe(false)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await open.click()
+  await expect(frame).toHaveValue('endurance')
+  await frame.selectOption('aero')
+  await dialog.getByLabel('Wheel depth').selectOption('deep')
+  await dialog.getByRole('button',{name:'Save look'}).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#time')).toHaveText(pausedTime)
+  await expect(page.getByRole('button',{name:'Resume'})).toBeVisible()
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload()
+  await open.click()
+  await expect(frame).toHaveValue('aero')
+  await expect(dialog.getByLabel('Wheel depth')).toHaveValue('deep')
+  await dialog.getByRole('button',{name:'Reset to defaults'}).click()
+  await expect(frame).toHaveValue('endurance')
+  await dialog.getByRole('button',{name:'Cancel'}).click()
+  await open.click()
+  await expect(frame).toHaveValue('aero')
+})
+
+test('ride audio waits for a gesture, pauses and remembers settings offline', async ({page,context}) => {
+  const state = () => page.evaluate(() => window.rideAudioContext?.state ?? 'uncreated')
+  expect(await state()).toBe('uncreated')
+  await page.locator('#power').fill('240')
+  await page.locator('#ride').click()
+  await expect.poll(state).toBe('running')
+  await page.locator('#ride').click()
+  await expect.poll(state).toBe('suspended')
+
+  await page.locator('#devices').click()
+  await page.locator('#soundVolume').fill('35')
+  await page.locator('#soundBalance').fill('65')
+  await page.locator('#soundMute').check()
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  expect(await state()).toBe('uncreated')
+  await page.locator('#devices').click()
+  await expect(page.locator('#soundVolume')).toHaveValue('35')
+  await expect(page.locator('#soundBalance')).toHaveValue('65')
+  await expect(page.locator('#soundMute')).toBeChecked()
+  await page.locator('#soundMute').uncheck()
+  await page.locator('#settings').getByRole('button',{name:'Close',exact:true}).click()
+  await page.locator('#ride').click()
+  await expect.poll(state).toBe('running')
+  await expect(page.locator('#soundError')).toBeEmpty()
 })
 
 async function installTrainer(page) {
@@ -344,6 +427,102 @@ test('invalid rider weight blocks starting a ride', async ({page}) => {
   await expect(page.locator('#settings')).toBeVisible()
   await expect(page.locator('#kg')).toBeFocused()
   await expect(page.locator('#time')).toHaveText('00:00')
+})
+
+test('ZWO parser expands intervals, interpolates ramps and rejects unsupported definitions', async ({page}) => {
+  const source = await readFile(new URL('../workout.js',import.meta.url),'utf8')
+  const results = await page.evaluate(async source => {
+    const url = URL.createObjectURL(new Blob([source],{type:'text/javascript'}))
+    const {parseWorkout,workoutAt} = await import(url)
+    URL.revokeObjectURL(url)
+    const workout = parseWorkout(`<workout_file><name>Synthetic</name><sportType>bike</sportType><workout>
+      <Warmup Duration="10" PowerLow=".4" PowerHigh=".8"/>
+      <IntervalsT Repeat="2" OnDuration="4" OffDuration="3" OnPower="1.2" OffPower=".5"/>
+      <Ramp Duration="4" PowerLow=".8" PowerHigh=".4"/><FreeRide Duration="5"/>
+      <Cooldown Duration="10" PowerLow=".6" PowerHigh=".3"/>
+    </workout></workout_file>`)
+    const invalid = [
+      '<workout_file><workout><SteadyState Duration="5" Power=""/></workout></workout_file>',
+      '<workout_file><workout><IntervalsT Repeat="1.5" OnDuration="1" OffDuration="1" OnPower="1" OffPower=".5"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1" Cadence="90"/></workout></workout_file>',
+      '<workout_file><workout><SteadyState Duration="5" Power="1"><textevent timeoffset="1" message="x"/></SteadyState></workout></workout_file>',
+      '<workout_file><workout><constructor/></workout></workout_file>',
+      '<workout_file><sportType>run</sportType><workout><FreeRide Duration="1"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="0"/></workout></workout_file>',
+      '<workout_file><workout><FreeRide Duration="86401"/></workout></workout_file>',
+      '<workout_file>'
+    ].map(xml => {
+      try { parseWorkout(xml); return null } catch (error) { return error.message }
+    })
+    return {workout,targets:[0,5,10,14,17,21,24,26,28,33,43].map(t => workoutAt(workout,t,200)),invalid}
+  },source)
+  expect(results.workout.total).toBe(43)
+  expect(results.workout.steps.map(step => step.label)).toEqual([
+    'Warmup','Interval','Recovery','Interval','Recovery','Ramp','Free ride','Cooldown'
+  ])
+  expect(results.targets.map(step => step?.watts ?? null)).toEqual([80,120,240,100,240,100,160,120,null,120,null])
+  expect(results.invalid.every(message => typeof message === 'string')).toBe(true)
+})
+
+test('workout import follows active ride time and survives route changes', async ({page}) => {
+  test.setTimeout(180000)
+  await page.locator('#choose').click()
+  await page.getByRole('button',{name:/Kamas Loop/}).click()
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  const upload = content => page.locator('#workoutFile').setInputFiles({
+    name:'synthetic.zwo',mimeType:'application/xml',buffer:Buffer.from(content)
+  })
+  await upload('<workout_file><workout><Unsupported/></workout></workout_file>')
+  await expect(page.locator('#workoutError')).toContainText('Unsupported workout step')
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutName')).toHaveText('Test session')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.getByRole('button',{name:'Pause',exact:true}).click()
+  const step = await page.locator('#workoutStep').textContent()
+  await page.waitForTimeout(1200)
+  await expect(page.locator('#workoutStep')).toHaveText(step)
+  await page.locator('#workoutChoose').click()
+  await upload('<workout_file><name>Test session</name><workout><SteadyState Duration="2" Power=".5"/><FreeRide Duration="30"/></workout></workout_file>')
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+  await page.getByRole('button',{name:'Resume',exact:true}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('Free ride')
+  await page.locator('#choose').click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:/Empire Pass/}).click()
+  await expect(page.locator('#workoutTarget')).toHaveText('120 W')
+})
+
+test('workouts import after an offline reload', async ({page,context}) => {
+  test.setTimeout(180000)
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload({waitUntil:'domcontentloaded'})
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('240')
+  await page.locator('#workoutFile').setInputFiles({
+    name:'offline.zwo',mimeType:'application/xml',
+    buffer:Buffer.from('<workout_file><name>Offline</name><workout><SteadyState Duration="10" Power=".75"/></workout></workout_file>')
+  })
+  await expect(page.locator('#workoutName')).toHaveText('Offline')
+  await expect(page.locator('#workoutTarget')).toHaveText('180 W')
+})
+
+test('starter session validates FTP and can be removed', async ({page}) => {
+  await page.locator('#workoutChoose').click()
+  await page.locator('#ftp').fill('0')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workouts')).toBeVisible()
+  await page.locator('#ftp').fill('200')
+  await page.locator('#starter').click()
+  await expect(page.locator('#workoutName')).toHaveText('Starter session')
+  await expect(page.locator('#workoutTarget')).toHaveText('100 W')
+  await page.locator('#workoutChoose').click()
+  await page.locator('#workoutClear').click()
+  await expect(page.locator('#workoutDisplay')).toBeHidden()
 })
 
 test('quality selection applies immediately and survives reload', async ({page}) => {
