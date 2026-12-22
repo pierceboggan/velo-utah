@@ -54,6 +54,29 @@ test('Kamas Loop closes at Kearns without the eastern mountain detour', () => {
   assert.equal(loop.at(loop.length).z,0)
 })
 
+test('Park City Town Loop follows Canyons, Old Ranch, Trailside and the US-40 frontage in order', () => {
+  const {points,summit} = routes.find(r => r.name === 'Park City Town Loop')
+  const loop = course(points)
+  assert.ok(!summit)
+  assert.deepEqual(points.at(-1),points[0])
+  assert.ok(Math.abs(loop.length-24815)<20)
+
+  let after = -1
+  for (const [lon,lat] of [
+    [-111.54406,40.68770], // Canyons Village access
+    [-111.54208,40.69407], // West Old Ranch Road
+    [-111.51577,40.71917], // Trailside Drive
+    [-111.48236,40.71614], // US-40 frontage road by Home Depot
+    [-111.46124,40.68358], // Quinn's Junction
+    [-111.50087,40.66300] // Kearns Boulevard westbound
+  ]) {
+    const {x,z} = loop.project(lon,lat)
+    const next = loop.path.findIndex((p,i) => i>after && Math.hypot(p.x-x,p.z-z)<15)
+    assert.ok(next>after,`Expected ${lon}, ${lat} after sample ${after}`)
+    after = next
+  }
+})
+
 test('routes preserve summit and gain; ride ends exactly at finish', () => {
   const track = course([[0,0,100],[0,.001,110],[0,.002,100]])
   assert.ok(track.gain > 8 && track.gain <= 10)
