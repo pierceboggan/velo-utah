@@ -1,27 +1,15 @@
 import * as T from 'three'
 import {TilesRenderer, WGS84_ELLIPSOID} from '3d-tiles-renderer'
 import {GLTFExtensionsPlugin, GoogleCloudAuthPlugin, TileCompressionPlugin, TilesFadePlugin} from '3d-tiles-renderer/plugins'
-import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js'
+import {DRACOLoader,DRACO_GLTF_CONFIG} from 'three/addons/loaders/DRACOLoader.js'
 
-const keyName = 'velo-utah:google-maps-key'
 const deg = Math.PI/180
 
-export function googleKey() {
-  return localStorage.getItem(keyName) || import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ''
-}
-
-export function saveGoogleKey(value) {
-  if (value) localStorage.setItem(keyName,value)
-  else localStorage.removeItem(keyName)
-}
-
 // Google Photorealistic 3D Tiles: the textured mesh behind Google Earth's 3D view.
-export function photoreal(camera,renderer,invalidate,patch) {
-  const key = googleKey()
-  if (!key) return
+export function photoreal(key,camera,renderer,invalidate,patch) {
   const tiles = new TilesRenderer()
   tiles.registerPlugin(new GoogleCloudAuthPlugin({apiToken:key,autoRefreshToken:true}))
-  const draco = new DRACOLoader().setDecoderPath(`${import.meta.env.BASE_URL}draco/`)
+  const draco = new DRACOLoader().setDecoderPath(DRACO_GLTF_CONFIG)
   tiles.registerPlugin(new GLTFExtensionsPlugin({dracoLoader:draco}))
   tiles.registerPlugin(new TileCompressionPlugin())
   tiles.registerPlugin(new TilesFadePlugin())

@@ -34,7 +34,9 @@ npm start
 Open `http://localhost:4173`, then choose **Install Velo Utah** in the browser's
 app menu. No account, API key, or backend is required. The first production load
 caches the app for offline use. Keep the page open until the service worker has
-installed before disconnecting. Run `npm start` again and close and reopen app
+installed before disconnecting. You can open the garage, import a workout, or
+export a FIT file for the first time while offline once the cache is ready.
+Run `npm start` again and close and reopen app
 windows to pick up a new build.
 
 ## Ride

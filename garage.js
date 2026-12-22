@@ -1,5 +1,4 @@
 import * as T from 'three'
-import {createGarage} from './garage-settings.js'
 import {advanceCrank,advanceWheel} from './rider-motion.js'
 import {createRider} from './rider.js'
 import {qualities} from './quality.js'
@@ -61,29 +60,20 @@ function createPreview(canvas) {
   }
 }
 
-export function installGarage({dialog,button,pause,apply,level,onError}) {
+export function installGarage({dialog,state,apply,level}) {
   const form = dialog.querySelector('form')
   const notice = form.querySelector('[role=alert]')
   const canvas = dialog.querySelector('canvas')
   const reset = form.querySelector('[type=reset]')
-  let state, preview
-  try {
-    state = createGarage(localStorage)
-    apply(state.draft)
-  } catch (error) {
-    button.disabled = true
-    onError(`Garage settings are unavailable: ${error.message}`)
-    return
-  }
+  let preview
   const fields = Object.keys(state.draft).map(name => form.elements.namedItem(name))
   function sync() {
     const style = state.draft
     for (const field of fields) field.value = style[field.name]
     preview?.appearance(style)
   }
-  button.onclick = () => {
+  function open() {
     if (dialog.open) return
-    pause()
     state.cancel()
     notice.textContent = ''
     dialog.showModal()
@@ -121,4 +111,5 @@ export function installGarage({dialog,button,pause,apply,level,onError}) {
     preview?.stop()
     state.cancel()
   }
+  return open
 }

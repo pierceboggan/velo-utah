@@ -3,15 +3,13 @@ import {routePreview,routeRemaining} from './climb.js'
 import {connect} from './devices.js'
 import {world} from './world.js'
 import {presets,defaultLighting} from './sky.js'
-import {googleKey,saveGoogleKey} from './photoreal.js'
-import {parseWorkout,workoutAt,starterWorkout} from './workout.js'
+import {googleKey,saveGoogleKey} from './google-maps-key.js'
 import {qualitySelection} from './quality.js'
 import {seasonKey,seasonSelection,seasons,weatherKey} from './seasons.js'
 import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
-import {encodeRecordedRide} from './fit-export.js'
 import {createCompanions} from './companions.js'
-import {installGarage} from './garage.js'
+import {createGarage} from './garage-settings.js'
 import {rideAudio} from './ride-audio.js'
 import {soundSettings,soundSettingsKey} from './ride-audio-mix.js'
 
@@ -43,7 +41,7 @@ const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}
 const companions = createCompanions({readLastCompletedTrace})
 let track, ride, running = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
-let workout = null, workoutStart = 0
+let workout = null, workoutStart = 0, workoutAt
 if (new URLSearchParams(location.search).get('test')==='1') {
   window.__veloTest = {
     seek(distance) {
@@ -263,30 +261,62 @@ $('devices').onclick = () => {
   text('error','')
   $('settings').showModal()
 }
-installGarage({
-  dialog:$('garage'),button:$('openGarage'),pause,apply:draw.appearance,
-  level:() => $('scene').dataset.quality,onError:message
-})
+const garageButton = $('openGarage')
+try {
+  const state = createGarage(localStorage)
+  draw.appearance(state.draft)
+  let open, loading = false
+  garageButton.onclick = async () => {
+    if (loading) return
+    pause()
+    loading = true
+    try {
+      if (!open) {
+        const {installGarage} = await import('./garage.js')
+        open = installGarage({dialog:$('garage'),state,apply:draw.appearance,
+          level:() => $('scene').dataset.quality})
+      }
+      open()
+    } catch (error) {
+      message(`Garage is unavailable: ${error.message}`)
+    } finally {
+      loading = false
+    }
+  }
+} catch (error) {
+  garageButton.disabled = true
+  message(`Garage settings are unavailable: ${error.message}`)
+}
 $('workoutChoose').onclick = () => {
   pause()
   text('workoutError','')
   $('workouts').showModal()
 }
-function chooseWorkout(selected) {
+function chooseWorkout(selected,evaluate) {
   if (!$('ftp').reportValidity()) return false
   workout = selected
+  workoutAt = evaluate
   workoutStart = ride.time
   text('workoutName',workout.name)
   $('workoutDisplay').hidden = false
   $('workouts').close()
   return true
 }
-$('starter').onclick = () => chooseWorkout(starterWorkout)
+$('starter').onclick = async () => {
+  if (!$('ftp').reportValidity()) return
+  try {
+    const {starterWorkout,workoutAt} = await import('./workout.js')
+    if ($('workouts').open) chooseWorkout(starterWorkout,workoutAt)
+  } catch (error) {
+    text('workoutError',error.message)
+  }
+}
 $('workoutFile').onchange = async event => {
   const file = event.target.files[0]
   if (!file) return
   try {
-    chooseWorkout(parseWorkout(await file.text()))
+    const [{parseWorkout,workoutAt},source] = await Promise.all([import('./workout.js'),file.text()])
+    if ($('workouts').open) chooseWorkout(parseWorkout(source),workoutAt)
     text('workoutError','')
   } catch (error) {
     text('workoutError',error.message)
@@ -545,14 +575,16 @@ $('discardRide').onclick = () => {
     storageFailure(error)
   }
 }
-$('downloadRide').onclick = () => {
-  if (!latest) return
+$('downloadRide').onclick = async () => {
+  const recording = latest
+  if (!recording) return
   try {
-    const bytes = encodeRecordedRide(latest)
+    const {encodeRecordedRide} = await import('./fit-export.js')
+    const bytes = encodeRecordedRide(recording)
     const url = URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
     const link = document.createElement('a')
     link.href = url
-    link.download = `${latest.routeName.replace(/[^a-z0-9_-]+/gi,'-') || 'ride'}.fit`
+    link.download = `${recording.routeName.replace(/[^a-z0-9_-]+/gi,'-') || 'ride'}.fit`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url),1000)
   } catch (error) {

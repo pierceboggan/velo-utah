@@ -310,7 +310,7 @@ test('route selection resets the ride and updates the route map', async ({page})
   await expect(page.getByRole('button',{name:'Start ride',exact:true})).toBeVisible()
 })
 
-test('imported ride recovers paused and can be ended or discarded', async ({page}) => {
+test('imported ride recovers paused and can be ended or discarded', async ({page,context}) => {
   await page.locator('#choose').click()
   await page.locator('#file').setInputFiles({
     name:'Recovery.gpx',mimeType:'application/gpx+xml',
@@ -335,8 +335,11 @@ test('imported ride recovers paused and can be ended or discarded', async ({page
   page.once('dialog',dialog => dialog.accept())
   await page.locator('#endRide').click()
   await expect(page.locator('#downloadRide')).toBeVisible()
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload()
   const [download] = await Promise.all([
-    page.waitForEvent('download'),
+    page.waitForEvent('download',{timeout:30000}),
     page.locator('#downloadRide').click()
   ])
   expect(download.suggestedFilename()).toBe('Recovery.fit')
@@ -344,6 +347,7 @@ test('imported ride recovers paused and can be ended or discarded', async ({page
   const chunks = []
   for await (const chunk of file) chunks.push(chunk)
   expect(Buffer.concat(chunks).subarray(8,12).toString()).toBe('.FIT')
+  await context.setOffline(false)
   await page.reload()
   await expect(page.locator('#downloadRide')).toBeVisible()
   await page.locator('#ride').click()
