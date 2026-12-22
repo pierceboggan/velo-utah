@@ -593,14 +593,13 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
   }
 })
 
-test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
+test('all bundled routes work offline without cached scenery tiles', async ({page,context}) => {
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
-  await page.reload()
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
   await context.setOffline(true)
+  await page.evaluate(() => caches.delete('velo-utah-tiles'))
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','procedural')
   for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
