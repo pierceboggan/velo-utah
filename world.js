@@ -457,13 +457,17 @@ export function world(canvas,onError) {
     redraw = true
   }).catch(error => onError(`Photorealistic scenery is unavailable: ${error.message}`))
   const credits = document.getElementById('credits')
-  new ResizeObserver(() => {
+  function resize() {
     camera.aspect = canvas.clientWidth/canvas.clientHeight
     camera.updateProjectionMatrix()
     renderer.setSize(canvas.clientWidth,canvas.clientHeight,false)
     lastDistance = undefined
-  }).observe(canvas)
+  }
+  new ResizeObserver(resize).observe(canvas)
+  // Three.js resets its GPU caches first. The next draw reuploads the scene and fills the render targets.
+  canvas.addEventListener('webglcontextrestored',resize)
   function draw(track,d,{cadence,dt,grade,watts,cinema,companions}) {
+    if (renderer.getContext().isContextLost()) return
     const now = performance.now()
     if (selected === 'auto' && dt && !document.hidden && !terrain?.busy && now >= warmUntil) {
       if (previousFrame !== undefined) applyQuality(adaptive.sample(now-previousFrame))

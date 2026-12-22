@@ -31,7 +31,9 @@ const test = base.extend({
           cellReplacements:cells.size-current.size,
           orphanCells:[...cells].filter(buffer => buffers.has(buffer) && !current.has(buffer)).length}
       }
-      document.addEventListener('webglcontextlost',() => { throw Error('WebGL context lost') },true)
+      document.addEventListener('webglcontextlost',() => {
+        if (!window.__loseContext) throw Error('Unexpected WebGL context loss')
+      },true)
     })
     await use(page)
     expect(errors).toEqual([])
@@ -74,6 +76,50 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await page.keyboard.press('h')
   await page.keyboard.press('Escape')
   await expect(page.locator('body')).not.toHaveClass('cinema')
+})
+
+test('WebGL context loss checkpoints the ride and redraws before manual resume', async ({page}) => {
+  const stats = () => page.evaluate(() => window.__veloTest.stats())
+  await expect.poll(async () => (await stats()).textures).toBeGreaterThan(0)
+  await page.locator('#power').fill('400')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
+  await page.evaluate(() => {
+    const gl = document.querySelector('#scene').getContext('webgl2')
+    window.__loseContext = gl.getExtension('WEBGL_lose_context')
+    window.__loseContext.loseContext()
+  })
+
+  const resume = page.getByRole('button',{name:'Resume',exact:true})
+  await expect(resume).toBeDisabled()
+  await expect(page.locator('#notice')).toContainText('3D graphics interrupted')
+  expect((await stats()).contextLost).toBe(true)
+  const checkpoint = await page.evaluate(() => JSON.parse(localStorage.getItem('velo-utah:ride-recording:v1')).checkpoint)
+  expect(checkpoint.events.map(event => event.type)).toEqual(['start','stop'])
+  expect(checkpoint.samples.at(-1).distanceMeters).toBeGreaterThan(0)
+  const progress = await page.locator('#progress').getAttribute('d')
+  await page.locator('body').press('Space')
+  await expect(resume).toBeDisabled()
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+
+  const pixel = await page.evaluate(() => new Promise(resolve => {
+    const canvas = document.querySelector('#scene')
+    canvas.addEventListener('webglcontextrestored',() => requestAnimationFrame(() => {
+      const gl = canvas.getContext('webgl2')
+      const rgba = new Uint8Array(4)
+      gl.readPixels(gl.drawingBufferWidth >> 1,gl.drawingBufferHeight >> 1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+      resolve([...rgba])
+    }),{once:true})
+    window.__loseContext.restoreContext()
+    delete window.__loseContext
+  }))
+  expect(pixel.slice(0,3).some(channel => channel > 0)).toBe(true)
+  expect((await stats()).frame).toBeGreaterThan(0)
+  await expect(page.locator('#notice')).toBeHidden()
+  await expect(resume).toBeEnabled()
+  await expect(page.locator('#progress')).toHaveAttribute('d',progress)
+  await resume.click()
+  await expect(page.locator('#progress')).not.toHaveAttribute('d',progress)
 })
 
 test('garage previews, cancels and saves a look without losing progress, including offline', async ({page,context}) => {
@@ -162,15 +208,21 @@ async function installTrainer(page) {
     }
     const device = new EventTarget()
     device.name = 'Simulated FTMS'
+    let connections = 0, pairings = 0, available = true
     device.gatt = {
-      connect:async () => ({
-        getPrimaryService:async () => ({
+      connect:async () => {
+        connections++
+        if (!available) throw Error('Trainer is out of range')
+        return {getPrimaryService:async () => ({
           getCharacteristic:async id => id === 0x2ad2 ? sensor : point
-        })
-      }),
+        })}
+      },
       disconnect:() => device.dispatchEvent(new Event('gattserverdisconnected'))
     }
-    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => device}})
+    Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async () => {
+      pairings++
+      return device
+    }}})
     let timer
     window.trainer = {
       power:watts => {
@@ -191,11 +243,14 @@ async function installTrainer(page) {
         timer = setInterval(() => window.trainer.power(watts),250)
       },
       stop:() => clearInterval(timer),
-      disconnect:() => {
+      disconnect:(inRange = true) => {
         clearInterval(timer)
+        available = inRange
         device.gatt.disconnect()
       },
-      writes
+      writes,
+      get connections() { return connections },
+      get pairings() { return pairings }
     }
   })
 }
@@ -255,24 +310,26 @@ test('stale trainer power pauses to flat and requires fresh power and explicit r
   expect((await checkpoint()).events.map(event => event.type)).toEqual(['start','stop','start'])
 })
 
-test('disconnect keeps trainer mode until reconnect or explicit manual selection', async ({page}) => {
+test('trainer reconnect restores flat resistance and waits for explicit resume or manual power', async ({page}) => {
   await simulatedTrainer(page)
+  await page.locator('#control').check()
   await page.getByRole('button',{name:'Close',exact:true}).first().click()
   await page.evaluate(() => window.trainer.stream(400))
   await page.locator('#ride').click()
   await expect(page.locator('#progress')).not.toHaveAttribute('d','M0,0v48')
-  await page.evaluate(() => window.trainer.disconnect())
+  const before = await page.evaluate(() => {
+    window.trainer.disconnect()
+    return window.trainer.writes.length
+  })
   await expect(page.locator('#ride')).toHaveText('Resume')
   const progress = await page.locator('#progress').getAttribute('d')
   await expect(page.locator('#power')).toBeHidden()
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Resume')
-  await expect(page.locator('#notice')).toContainText('Reconnect')
-  await page.locator('#devices').click()
-  await page.locator('#trainer').click()
-  await expect(page.locator('#trainer')).toHaveText('Disconnect')
-  await page.getByRole('button',{name:'Close',exact:true}).first().click()
-  await page.locator('#ride').click()
+  await expect.poll(() => page.evaluate(() => window.trainer.connections)).toBe(2)
+  expect(await page.evaluate(() => window.trainer.pairings)).toBe(1)
+  await expect.poll(() => page.evaluate(index => window.trainer.writes.slice(index),before))
+    .toEqual([[0],[7],[17,0,0,0,0,40,51]])
   await expect(page.locator('#notice')).toContainText('Waiting for trainer power')
   await page.evaluate(() => window.trainer.stream(400))
   await expect(page.locator('#notice')).toContainText('Trainer power ready')
@@ -280,7 +337,7 @@ test('disconnect keeps trainer mode until reconnect or explicit manual selection
   await expect(page.locator('#ride')).toHaveText('Resume')
   await page.locator('#ride').click()
   await expect(page.locator('#ride')).toHaveText('Pause')
-  await page.evaluate(() => window.trainer.disconnect())
+  await page.evaluate(() => window.trainer.disconnect(false))
   await page.locator('#devices').click()
   await page.getByRole('button',{name:'Use manual power',exact:true}).click()
   await page.getByRole('button',{name:'Close',exact:true}).first().click()
@@ -412,12 +469,14 @@ test('climb previews and remaining values survive an offline reload', async ({pa
   await context.setOffline(true)
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+  for (const name of ['Empire Pass','Kamas Loop','Park City Town Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await expect(page.getByRole('button',{name:new RegExp(name)})).toContainText('Steepest 100 m:')
     await page.getByRole('button',{name:new RegExp(name)}).click()
     await expect(page.locator('#routePreview')).toContainText('Steepest 100 m:')
-    await expect(page.locator('#remainingLabel')).toHaveText(name === 'Kamas Loop' ? 'Route distance left' : 'To summit')
+    if (name === 'Park City Town Loop')
+      await expect(page.locator('#source')).toHaveText('USGS 3DEP · © OpenStreetMap contributors')
+    await expect(page.locator('#remainingLabel')).toHaveText(name.endsWith('Loop') ? 'Route distance left' : 'To summit')
     await expect(page.locator('#gainRemaining')).toHaveText(/[\d,]+/)
   }
 })
@@ -597,16 +656,14 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
   }
 })
 
-test('installed assets and all bundled routes work after an offline reload', async ({page,context}) => {
-  test.setTimeout(180000)
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready
-  })
+test('all bundled routes work offline without cached scenery tiles', async ({page,context}) => {
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
   await context.setOffline(true)
+  await page.evaluate(() => caches.delete('velo-utah-tiles'))
   await page.reload()
   await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
-  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','authored')
-  for (const name of ['Empire Pass','Kamas Loop','Guardsman Pass']) {
+  await expect(page.locator('#scene')).toHaveAttribute('data-scenery','procedural')
+  for (const name of ['Empire Pass','Kamas Loop','Park City Town Loop','Guardsman Pass']) {
     await page.locator('#choose').click()
     await page.getByRole('button',{name:new RegExp(name)}).click()
     await expect(page.locator('#name')).toHaveText(name)
@@ -617,8 +674,10 @@ test('installed assets and all bundled routes work after an offline reload', asy
   await expect(page.locator('#notice')).toBeHidden()
 })
 
-test('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
-  test.setTimeout(900000)
+// Keep the offline cache's asset downloads off this renderer resource test.
+const sceneryTest = test.extend({serviceWorkers:'block'})
+sceneryTest('authored scenery survives lighting cycles and repeated lidar rides',async ({page}) => {
+  sceneryTest.setTimeout(900000)
   const scene = page.locator('#scene')
   const stats = () => page.evaluate(() => ({
     ...window.__veloTest.stats(),...window.__gpu(window.__veloTest.cells())
@@ -649,7 +708,7 @@ test('authored scenery survives lighting cycles and repeated lidar rides',async 
   const warmed = await stats()
   await ride()
   const after = await stats()
-  await test.info().attach('gpu-resource-samples',{
+  await sceneryTest.info().attach('gpu-resource-samples',{
     body:Buffer.from(JSON.stringify({warmed,after})),contentType:'application/json'
   })
   console.log('GPU resource samples:',JSON.stringify({warmed,after}))
