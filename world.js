@@ -7,6 +7,8 @@ import {atmosphere} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 import {createRider} from './rider.js'
 import {advanceCrank,advanceWheel,standingEffort} from './rider-motion.js'
+import {resolveSeason,seasonKey,seasonSelection,seasonUniforms,weatherFor,weatherKey} from './seasons.js'
+import {snowfall} from './snowfall.js'
 
 // Google tiles use ellipsoid heights; Park City's geoid sits about 17 m below the ellipsoid.
 const geoid = -17
@@ -218,6 +220,7 @@ function mountains(track,center) {
 function roadside(track,start) {
   const land = landscape()
   const trees = plants(foliage), shrubs = plants(ferns)
+  const crowns = []
   let previous
   for (let d=start;d<=start+48;d+=3) {
     const center = track.at(d), before = track.at(d-4), after = track.at(d+4)
@@ -252,7 +255,9 @@ function roadside(track,start) {
         const density = (.35+.2*sin(d/43)+.16*cos(d/19))*(1-.95*meadow)
         if (noise(seed*7+j) < density) {
           const h = 9+noise(seed*13+j)*17
-          trees.add(point(side*x,y-.7),h,h*.235,seed+j)
+          const tree = point(side*x,y-.7)
+          trees.add(tree,h,h*.235,seed+j)
+          crowns.push({x:tree.x,z:tree.z,kind:0})
           land.cone(point(side*x,y-1),h*.018,h*.83,'#493327',9)
           land.cone(point(side*x,y-.55),h*.034,2.2,'#473428',9)
         }
@@ -276,6 +281,7 @@ function roadside(track,start) {
     previous = row
   }
   const mesh = land.mesh(true)
+  mesh.userData.crowns = crowns
   mesh.add(trees.mesh(),shrubs.mesh())
   return mesh
 }
@@ -409,18 +415,23 @@ export function world(canvas,onError) {
   const sky = atmosphere(renderer,scene)
   sky.quality(qualities[level])
   sky.set(localStorage.getItem('velo-utah:lighting') ?? 'golden')
+  const seasonal = seasonUniforms()
+  let season = resolveSeason(localStorage.getItem(seasonKey)), weather = localStorage.getItem(weatherKey)==='true'
+  seasonal.set(season)
+  sky.setSeason(season,weather)
+  const snow = snowfall()
   const rider = createRider()
   rider.quality(qualities[level])
   const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
-  scene.add(rider.body,pace.body,past.body)
+  scene.add(rider.body,pace.body,past.body,snow.points)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
   let current, peaks, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
   let phase = .75, roll = 0, stand = 0, look = 0, effort = 0
-  const photos = scenery(scene,() => { redraw = true })
-  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError)
+  const photos = scenery(scene,() => { redraw = true },seasonal.uniforms)
+  const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
   if (terrain) scene.add(terrain.group)
   let previousFrame, warmUntil = performance.now()+5000
   function applyQuality(name) {
@@ -590,7 +601,16 @@ export function world(canvas,onError) {
       const text = live ? real.credits() : ''
       if (credits && credits.textContent!==text) credits.textContent = text
     }
+    const conditions = weatherFor(season,weather,sky.preset)
+    snow.update(now,point.y,season,conditions==='snow',qualities[level],renderer.getPixelRatio())
     sky.render(camera)
+    canvas.dataset.season = season.name
+  }
+  draw.soundTrees = () => {
+    if (mode === 'authored') return terrain.soundTrees
+    if (mode !== 'procedural') return []
+    const chunk = Math.floor(lastDistance/48)*48
+    return [chunk-48,chunk,chunk+48,chunk+96].flatMap(key => chunks.get(key)?.userData.crowns ?? [])
   }
   draw.lighting = name => {
     sky.set(name)
@@ -599,6 +619,20 @@ export function world(canvas,onError) {
   }
   draw.appearance = settings => {
     rider.appearance(settings)
+    redraw = true
+  }
+  draw.season = value => {
+    const choice = seasonSelection(value)
+    season = resolveSeason(choice)
+    seasonal.set(season)
+    sky.setSeason(season,weather)
+    localStorage.setItem(seasonKey,choice)
+    redraw = true
+  }
+  draw.weather = enabled => {
+    weather = enabled
+    sky.setSeason(season,weather)
+    localStorage.setItem(weatherKey,String(enabled))
     redraw = true
   }
   draw.quality = name => {

@@ -15,10 +15,12 @@ test('capture retains relevant tags, geometry and unique OSM IDs',() => {
   const sign = {type:'node',id:10,lon:12,lat:5,tags:{traffic_sign:'US:W1-2'}}
   const road = {type:'way',id:11,tags:{highway:'secondary',lanes:'2',width:'7',surface:'asphalt',bridge:'yes'},
     geometry:[{lon:0,lat:0},{lon:10,lat:0}]}
-  const result = normalizeRoadside([rail,sign,road,rail])
-  assert.equal(result.length,3)
+  const highway = {...road,id:12,tags:{highway:'primary',ref:'SR 224'}}
+  const result = normalizeRoadside([rail,sign,road,highway,rail])
+  assert.equal(result.length,4)
   assert.deepEqual(result.find(x => x.type==='way' && x.id===10).tags,{barrier:'guard_rail',name:'Rail'})
   assert.deepEqual(result.find(x => x.id===11).kinds,['road'])
+  assert.equal(result.find(x => x.id===12).tags.ref,'SR 224')
   assert.throws(() => normalizeRoadside([{type:'node',id:4,lat:0,tags:{traffic_sign:'yes'}}]),/Invalid OSM geometry/)
 })
 
