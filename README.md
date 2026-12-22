@@ -194,7 +194,9 @@ The offline scenery uses [USDA NAIP](https://gis.utah.gov/products/sgid/aerial-p
 natural-color aerial photos from USGS and USDA services, and
 [USGS 3DEP](https://www.usgs.gov/3d-elevation-program/about-3dep-products-services)
 terrain. Each tile covers 0.02° per side with a 1024 × 1024 image and a 128 × 128
-elevation grid. Building outlines come from
+elevation grid. Inner and outer tiles store their photos as mipmapped KTX2
+(Basis ETC1S). The browser transcodes them in workers to a GPU format it
+supports, with an RGBA fallback. Building outlines come from
 [UGRC Utah Building Footprints](https://gis.utah.gov/products/sgid/location/building-footprints/),
 derived from Microsoft US Building Footprints and OpenStreetMap contributors,
 and are distributed in `buildings.json` under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
@@ -213,10 +215,10 @@ individual trees, species, or boulders. The app downloads these tiles as needed
 and reuses saved copies during offline rides.
 
 To regenerate these offline assets, run `node scripts/capture-scenery.js --refresh`,
-`node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`
-(with FFmpeg on `PATH` for the landscape capture). The capture tools use public
-data services. Rides load the locally bundled assets and make no requests to
-those services.
+`node scripts/capture-buildings.js`, and `node scripts/capture-landscape.js --refresh`.
+Put the Basis Universal `basisu` executable on `PATH` for both tile capture
+scripts, and FFmpeg on `PATH` for landscape capture. The capture tools use
+public data services; rides use the locally bundled assets.
 
 Use the power slider to ride without a trainer. Manual cadence is simulated.
 Speed accounts for gravity and rolling resistance, plus altitude-adjusted drag,

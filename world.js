@@ -431,7 +431,7 @@ export function world(canvas,onError) {
   const chunks = new Map()
   let current, peaks, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
   let phase = .75, roll = 0, stand = 0, look = 0, effort = 0
-  const photos = scenery(scene,() => { redraw = true },seasonal.uniforms)
+  const photos = scenery(scene,renderer,() => { redraw = true },seasonal.uniforms)
   const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
   if (terrain) scene.add(terrain.group)
   let previousFrame, warmUntil = performance.now()+5000
