@@ -43,7 +43,7 @@ test('garage previews, cancels and saves a look without losing progress, includi
   await page.emulateMedia({reducedMotion:'reduce'})
   const open = page.getByRole('button',{name:'Garage'})
   const dialog = page.getByRole('dialog',{name:'Garage'})
-  const frame = dialog.getByLabel('Frame',{exact:true})
+  const frame = dialog.getByRole('combobox',{name:'Frame',exact:true})
   await page.getByRole('button',{name:'Start ride'}).click()
   await expect(page.locator('#time')).not.toHaveText('00:00')
   await open.click()
