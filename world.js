@@ -216,6 +216,7 @@ function mountains(track,center) {
 function roadside(track,start) {
   const land = landscape()
   const trees = plants(foliage), shrubs = plants(ferns)
+  const crowns = []
   let previous
   for (let d=start;d<=start+48;d+=3) {
     const center = track.at(d), before = track.at(d-4), after = track.at(d+4)
@@ -250,7 +251,9 @@ function roadside(track,start) {
         const density = (.35+.2*sin(d/43)+.16*cos(d/19))*(1-.95*meadow)
         if (noise(seed*7+j) < density) {
           const h = 9+noise(seed*13+j)*17
-          trees.add(point(side*x,y-.7),h,h*.235,seed+j)
+          const tree = point(side*x,y-.7)
+          trees.add(tree,h,h*.235,seed+j)
+          crowns.push({x:tree.x,z:tree.z,kind:0})
           land.cone(point(side*x,y-1),h*.018,h*.83,'#493327',9)
           land.cone(point(side*x,y-.55),h*.034,2.2,'#473428',9)
         }
@@ -274,6 +277,7 @@ function roadside(track,start) {
     previous = row
   }
   const mesh = land.mesh(true)
+  mesh.userData.crowns = crowns
   mesh.add(trees.mesh(),shrubs.mesh())
   return mesh
 }
@@ -577,6 +581,12 @@ export function world(canvas,onError) {
       if (credits && credits.textContent!==text) credits.textContent = text
     }
     sky.render(camera)
+  }
+  draw.soundTrees = () => {
+    if (mode === 'authored') return terrain.soundTrees
+    if (mode !== 'procedural') return []
+    const chunk = Math.floor(lastDistance/48)*48
+    return [chunk-48,chunk,chunk+48,chunk+96].flatMap(key => chunks.get(key)?.userData.crowns ?? [])
   }
   draw.lighting = name => {
     sky.set(name)

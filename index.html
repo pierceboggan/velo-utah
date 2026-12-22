@@ -76,6 +76,12 @@
     <p>Choose companions before starting. They do not affect your ride or trainer.</p>
     <label class="row">Lighting <select id="lighting"></select></label>
     <label class="row">Quality <select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
+    <h3>Ride audio</h3>
+    <label class="row">Master volume <input id="soundVolume" type="range" min="0" max="100" step="1"></label>
+    <label class="row">Bike / ambience <input id="soundBalance" type="range" min="0" max="100" step="1" aria-describedby="soundBalanceHelp"></label>
+    <p id="soundBalanceHelp">Bike sounds on the left, surroundings on the right.</p>
+    <label><input id="soundMute" type="checkbox"> Mute ride audio</label>
+    <p id="soundError" role="alert"></p>
     <label class="row">Google Maps key <input id="mapsKey" type="password" autocomplete="off" spellcheck="false" placeholder="Photorealistic 3D"></label>
     <p>Map Tiles API key for Google's photorealistic 3D scenery. Stored only in this browser.</p>
     <p id="error" role="alert"></p>

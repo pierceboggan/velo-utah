@@ -9,6 +9,8 @@ import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {encodeRecordedRide} from './fit-export.js'
 import {createCompanions} from './companions.js'
+import {rideAudio} from './ride-audio.js'
+import {soundSettings,soundSettingsKey} from './ride-audio-mix.js'
 
 const $ = id => document.getElementById(id)
 function text(id,value) {
@@ -34,6 +36,7 @@ function createWorld() {
   }
 }
 const draw = createWorld()
+const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}`))
 const companions = createCompanions({readLastCompletedTrace})
 let track, ride, running = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
@@ -360,6 +363,7 @@ $('manual').onclick = () => {
 function pause() {
   if (!running) return
   running = false
+  audio.stop()
   if (activity) {
     mark('stop')
     checkpoint()
@@ -379,6 +383,26 @@ $('lighting').value = localStorage.getItem('velo-utah:lighting') ?? 'golden'
 $('lighting').onchange = () => draw.lighting($('lighting').value)
 $('quality').value = qualitySelection(localStorage.getItem('velo-utah:quality'))
 $('quality').onchange = () => draw.quality($('quality').value)
+let sound = soundSettings()
+try {
+  sound = soundSettings(JSON.parse(localStorage.getItem(soundSettingsKey)))
+} catch (error) {
+  text('soundError',`Could not load sound settings: ${error.message}`)
+}
+$('soundVolume').value = Math.round(sound.volume*100)
+$('soundBalance').value = Math.round(sound.balance*100)
+$('soundMute').checked = sound.muted
+audio.configure(sound)
+for (const id of ['soundVolume','soundBalance','soundMute']) $(id).oninput = event => {
+  sound = soundSettings({volume:$('soundVolume').valueAsNumber/100,
+    balance:$('soundBalance').valueAsNumber/100,muted:$('soundMute').checked})
+  audio.configure(sound,event.isTrusted)
+  try {
+    localStorage.setItem(soundSettingsKey,JSON.stringify(sound))
+  } catch (error) {
+    text('soundError',`Could not save sound settings: ${error.message}`)
+  }
+}
 $('mapsKey').value = googleKey()
 $('mapsKey').onchange = () => {
   saveGoogleKey($('mapsKey').value.trim())
@@ -390,10 +414,10 @@ document.addEventListener('keydown',event => {
   if (event.key === 'Escape') cinema(false)
   if (event.code === 'Space' && (document.body.classList.contains('cinema') || event.target === document.body)) {
     event.preventDefault()
-    $('ride').click()
+    toggleRide(event)
   }
 })
-$('ride').onclick = () => {
+function toggleRide(event) {
   if (running) return pause()
   if (activity && activity.samples.length >= MAX_SAMPLES-3) {
     message('Ride recording limit reached. End the ride to save it.')
@@ -439,10 +463,12 @@ $('ride').onclick = () => {
     companionControls(true)
   }
   running = true
+  if (event.isTrusted) audio.start()
   waitingForPower = false
   if (!storageError) message('')
   text('ride','Pause')
 }
+$('ride').onclick = toggleRide
 $('endRide').onclick = () => {
   pause()
   if (activity && confirm('End this ride and keep it for FIT download?')) complete(false)
@@ -543,6 +569,7 @@ function frame(now) {
   marker('location',d)
   $('progress').setAttribute('d',`M${800*d/track.length},0v48`)
   draw(track,d,cadence ?? (watts ? 80 : 0),running ? dt : 0,document.body.classList.contains('cinema'),positions)
+  if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)
   requestAnimationFrame(frame)
 }
 try {

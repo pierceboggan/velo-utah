@@ -37,6 +37,46 @@ test('manual ride advances, pauses, and resumes with keyboard controls', async (
   await expect(page.locator('body')).not.toHaveClass('cinema')
 })
 
+test('ride audio waits for a gesture, pauses and remembers settings offline', async ({page,context}) => {
+  await page.addInitScript(() => {
+    const NativeAudioContext = window.AudioContext
+    window.AudioContext = class extends NativeAudioContext {
+      constructor() {
+        super()
+        window.rideAudioContext = this
+      }
+    }
+  })
+  await page.reload()
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  const state = () => page.evaluate(() => window.rideAudioContext?.state ?? 'uncreated')
+  expect(await state()).toBe('uncreated')
+  await page.locator('#power').fill('240')
+  await page.locator('#ride').click()
+  await expect.poll(state).toBe('running')
+  await page.locator('#ride').click()
+  await expect.poll(state).toBe('suspended')
+
+  await page.locator('#devices').click()
+  await page.locator('#soundVolume').fill('35')
+  await page.locator('#soundBalance').fill('65')
+  await page.locator('#soundMute').check()
+  await page.evaluate(async () => { await navigator.serviceWorker.ready })
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.locator('#grade')).toHaveText(/-?\d+\.\d%/)
+  await page.locator('#ride').click()
+  await expect(page.locator('#ride')).toHaveText('Pause')
+  expect(await state()).toBe('uncreated')
+  await page.locator('#devices').click()
+  await expect(page.locator('#soundVolume')).toHaveValue('35')
+  await expect(page.locator('#soundBalance')).toHaveValue('65')
+  await expect(page.locator('#soundMute')).toBeChecked()
+  await page.locator('#soundMute').uncheck()
+  await expect.poll(state).toBe('running')
+  await expect(page.locator('#soundError')).toBeEmpty()
+})
+
 async function installTrainer(page) {
   await page.addInitScript(() => {
     const sensor = new EventTarget()

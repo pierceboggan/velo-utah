@@ -157,6 +157,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
   let road
   const woods = forest(quality.lod), scatter = cover()
   const roadsideDetails = roadside()
+  let soundTrees = []
   group.add(woods.group,scatter.group,roadsideDetails.group)
 
   // Distance from (x,z) to the route centreline, using a hash of nearby route segments.
@@ -285,7 +286,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     }
     yield* scatter.build(spots)
     return {track:course,version:revision,center,d,positions,roadAttr,cutAttr,canopyAttr,normals,indices:details.indices,
-      ribbon,uv,idx,trees:trees.slice(0,maxTrees),covered,settings}
+      ribbon,uv,idx,trees:trees.slice(0,maxTrees),soundTrees:trees.filter(tree => tree.far<105),covered,settings}
   }
 
   function commit(next) {
@@ -312,6 +313,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
     group.add(road)
     woods.setLod(next.settings.lod)
     woods.set(next.trees)
+    soundTrees = next.soundTrees
     center = next.center
     appliedQuality = next.settings.name
     activeRadius = next.settings.terrainSize/2-10
@@ -329,6 +331,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
       job = undefined
       stream.clear()
       roadsideDetails.clear()
+      soundTrees = []
       track = course
       center = undefined
       appliedQuality = undefined
@@ -374,6 +377,7 @@ export function land(invalidate,fallback,initialQuality,onError) {
   }
 
   return {group,update,ground,uniforms,
+    get soundTrees() { return soundTrees },
     get busy() { return !!job },
     get appliedQuality() { return appliedQuality },
     setQuality(value) {
