@@ -788,6 +788,7 @@ function formatTime(seconds) {
   return parts.map(n => String(n).padStart(2,'0')).join(':')
 }
 let last = performance.now()
+let hudLast = -Infinity
 function frame(now) {
   const dt = Math.max(0,Math.min((now-last)/1000,.5))
   last = now
@@ -828,39 +829,42 @@ function frame(now) {
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
   const positions = companions.positions(ride.time)
-  for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
-    const distance = positions[kind]
-    $(kind+'Gap').hidden = distance === null
-    if (distance !== null) {
-      const gap = Math.round(distance-d)
-      text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+  if (!running || now-hudLast >= 100) {
+    hudLast = now
+    for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
+      const distance = positions[kind]
+      $(kind+'Gap').hidden = distance === null
+      if (distance !== null) {
+        const gap = Math.round(distance-d)
+        text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
+      }
     }
+    if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
+      setGrade(grade)
+    text('watts',watts ?? '--')
+    text('rpm',cadence === undefined ? '--' : Math.round(cadence))
+    text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
+    text('speed',(ride.speed*2.23694).toFixed(1))
+    text('time',formatTime(ride.time))
+    profileMarker(d)
+    const gradient = grade <= -1 ? 'downhill' : grade >= 8 ? 'steep' : grade >= 3 ? 'uphill' : 'flat'
+    if ($('gradient').dataset.gradient !== gradient) $('gradient').dataset.gradient = gradient
+    if (workout) {
+      const elapsed = ride.time-workoutStart
+      const step = workoutAt(workout,elapsed,$('ftp').valueAsNumber)
+      text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
+      text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+      const progress = Math.min(100,100*elapsed/workout.total)
+      $('workoutProgress').setAttribute('aria-valuenow',progress.toFixed(0))
+      $('workoutProgress').firstElementChild.style.width=`${progress}%`
+    }
+    text('distance',miles(d))
+    remainingText(d)
+    text('gain',feet(point.gain))
+    text('alt',feet(point.y)+' ft')
+    text('grade',grade.toFixed(1)+'%')
+    marker('location',d)
   }
-  if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
-    setGrade(grade)
-  text('watts',watts ?? '--')
-  text('rpm',cadence === undefined ? '--' : Math.round(cadence))
-  text('hr',devices.heart ? fresh('heart',now) ?? '--' : '--')
-  text('speed',(ride.speed*2.23694).toFixed(1))
-  text('time',formatTime(ride.time))
-  profileMarker(d)
-  const gradient = grade <= -1 ? 'downhill' : grade >= 8 ? 'steep' : grade >= 3 ? 'uphill' : 'flat'
-  if ($('gradient').dataset.gradient !== gradient) $('gradient').dataset.gradient = gradient
-  if (workout) {
-    const elapsed = ride.time-workoutStart
-    const step = workoutAt(workout,elapsed,$('ftp').valueAsNumber)
-    text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
-    text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
-    const progress = Math.min(100,100*elapsed/workout.total)
-    $('workoutProgress').setAttribute('aria-valuenow',progress.toFixed(0))
-    $('workoutProgress').firstElementChild.style.width=`${progress}%`
-  }
-  text('distance',miles(d))
-  remainingText(d)
-  text('gain',feet(point.gain))
-  text('alt',feet(point.y)+' ft')
-  text('grade',grade.toFixed(1)+'%')
-  marker('location',d)
   draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
     cinema:document.body.classList.contains('cinema'),companions:positions})
   if (running) audio.update(track,d,point,{speed:ride.speed,cadence,watts,lighting:$('lighting').value},draw.soundTrees)

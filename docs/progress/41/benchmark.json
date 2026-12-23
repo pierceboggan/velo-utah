@@ -1,0 +1,106 @@
+{
+  "generatedAt": "2026-12-22T22:53:09.744Z",
+  "conditions": {
+    "browser": "Chromium headless with SwiftShader software WebGL",
+    "quality": "medium",
+    "viewport": {
+      "desktop": {
+        "width": 960,
+        "height": 540
+      },
+      "mobile": {
+        "width": 390,
+        "height": 844
+      }
+    },
+    "deviceScaleFactor": 0.5,
+    "durationSeconds": 60,
+    "minimumFrameIntervals": 30,
+    "targetFrameIntervalMs": 16.67,
+    "samples": [
+      0,
+      500,
+      2000
+    ],
+    "assets": "Local production build only; external requests blocked",
+    "caveat": "Software-rendered results are environment-specific and are not hardware-GPU performance claims."
+  },
+  "results": {
+    "desktop": {
+      "0": {
+        "distance": 0,
+        "durationSeconds": 61.45,
+        "frameIntervals": 53,
+        "framesPerSecond": 0.86,
+        "frameP50Ms": 816.7,
+        "frameP95Ms": 2766.5,
+        "framesAtOrBelowTarget": 0,
+        "renderedFrames": 54,
+        "drawCallsPerRenderedFrame": 154.9,
+        "trianglesPerRenderedFrame": 771848.3
+      },
+      "500": {
+        "distance": 500,
+        "durationSeconds": 62.6,
+        "frameIntervals": 53,
+        "framesPerSecond": 0.85,
+        "frameP50Ms": 749.9,
+        "frameP95Ms": 3633.2,
+        "framesAtOrBelowTarget": 0,
+        "renderedFrames": 54,
+        "drawCallsPerRenderedFrame": 153.6,
+        "trianglesPerRenderedFrame": 608036.5
+      },
+      "2000": {
+        "distance": 2000,
+        "durationSeconds": 60.71,
+        "frameIntervals": 59,
+        "framesPerSecond": 0.97,
+        "frameP50Ms": 749.9,
+        "frameP95Ms": 1883.3,
+        "framesAtOrBelowTarget": 0,
+        "renderedFrames": 60,
+        "drawCallsPerRenderedFrame": 145.8,
+        "trianglesPerRenderedFrame": 577314.1
+      }
+    },
+    "mobile": {
+      "0": {
+        "distance": 0,
+        "durationSeconds": 62.5,
+        "frameIntervals": 79,
+        "framesPerSecond": 1.26,
+        "frameP50Ms": 533.4,
+        "frameP95Ms": 2249.9,
+        "framesAtOrBelowTarget": 1,
+        "renderedFrames": 80,
+        "drawCallsPerRenderedFrame": 139.9,
+        "trianglesPerRenderedFrame": 715497.5
+      },
+      "500": {
+        "distance": 500,
+        "durationSeconds": 60.93,
+        "frameIntervals": 78,
+        "framesPerSecond": 1.28,
+        "frameP50Ms": 800,
+        "frameP95Ms": 1983.2,
+        "framesAtOrBelowTarget": 0,
+        "renderedFrames": 79,
+        "drawCallsPerRenderedFrame": 138.9,
+        "trianglesPerRenderedFrame": 579986.9
+      },
+      "2000": {
+        "distance": 2000,
+        "durationSeconds": 60.75,
+        "frameIntervals": 83,
+        "framesPerSecond": 1.37,
+        "frameP50Ms": 683.3,
+        "frameP95Ms": 1750,
+        "framesAtOrBelowTarget": 0,
+        "renderedFrames": 84,
+        "drawCallsPerRenderedFrame": 127,
+        "trianglesPerRenderedFrame": 600050.4
+      }
+    }
+  }
+}
