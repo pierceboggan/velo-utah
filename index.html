@@ -37,6 +37,8 @@
     <div class="grade" id="gradient" data-gradient="flat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18 18 4M8 4h10v10"/></svg><strong id="grade"></strong><span>grade</span><span id="alt"></span></div>
     <div class="companion-gap" id="paceGap" hidden></div>
     <div class="companion-gap" id="pastGap" hidden></div>
+    <div class="draft-status" id="draftStatus" role="status" hidden></div>
+    <ol class="peloton" id="peloton" aria-label="Group ride standings" hidden></ol>
   </aside>
   <aside class="panel workout">
     <button id="workoutChoose">Workout</button>
@@ -98,10 +100,11 @@
     <label class="row">Rider weight (kg) <input id="kg" type="number" min="30" max="250" step="0.1" value="75" required></label>
     <h3>Ride companions</h3>
     <label><input id="paceEnabled" type="checkbox"> Pace partner</label>
+    <label><input id="pelotonEnabled" type="checkbox"> Group ride (simulated peloton)</label>
     <label class="row">Target (W/kg) <input id="paceTarget" type="number" min="0.5" max="10" step="0.1" value="2.5" required disabled></label>
     <label><input id="pastEnabled" type="checkbox" disabled> Past ride</label>
     <p id="pastStatus">Checking for a completed ride...</p>
-    <p>Choose companions before starting. A pace partner can provide a draft when ahead, but never controls your trainer.</p>
+    <p>Choose companions before starting. A pace partner or group can provide a draft when ahead, but never controls your trainer.</p>
     <label class="row">Lighting <select id="lighting"></select></label>
     <div class="row"><label for="season">Season</label><select id="season"><option value="auto">Auto (Park City date)</option></select></div>
     <label><input id="weather" type="checkbox"> Seasonal weather</label>

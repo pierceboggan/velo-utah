@@ -748,6 +748,22 @@ test('pace partner is opt-in on both climbs and pauses with the rider', async ({
   }
 })
 
+test('group ride shows a labelled peloton, standings and draft feedback', async ({page}) => {
+  test.setTimeout(180000)
+  await expect(page.locator('#peloton')).toBeHidden()
+  await page.locator('#devices').click()
+  await page.getByLabel('Group ride (simulated peloton)').check()
+  await page.getByLabel('Target (W/kg)').fill('3')
+  await page.getByRole('button',{name:'Close',exact:true}).first().click()
+  await page.locator('#power').fill('180')
+  await page.getByRole('button',{name:'Start ride',exact:true}).click()
+  await expect(page.locator('#peloton li')).toHaveCount(5)
+  await expect(page.locator('#peloton li').first()).toContainText(/\d+ W/)
+  await expect(page.locator('#draftStatus')).toContainText(/Drafting .* less drag/,{timeout:20000})
+  await expect(page.locator('#scene')).toHaveAttribute('data-drafting','active')
+  await expect(page.locator('.rider-label:not([hidden])').first()).toContainText(/ · \d+ W/)
+})
+
 test('all bundled routes work offline without cached scenery tiles', async ({page,context}) => {
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
   await context.setOffline(true)

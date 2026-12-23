@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createCompanions,draftStrength,paceFormationOffset,traceDistance} from './companions.js'
+import {createCompanions,draftSource,draftStrength,groupPower,groupRiders,paceFormationOffset,traceDistance} from './companions.js'
 import {advance,course} from './ride.js'
 
 const points = [[0,0,100],[0,.001,110]]
@@ -89,9 +89,48 @@ test('partner follows rider physics on the ride clock and stops at finish', asyn
   companions.step(track,0)
   assert.deepEqual(companions.positions(5),paused)
   companions.step(track,1000)
-  assert.deepEqual(companions.positions(1000),{pace:track.length,past:track.length})
+  assert.deepEqual(companions.positions(1000),{pace:track.length,past:track.length,group:[],draft:null})
   companions.step(track,20)
   assert.equal(companions.positions(1020).pace,track.length)
   companions.start({})
-  assert.deepEqual(companions.positions(0),{pace:null,past:null})
+  assert.deepEqual(companions.positions(0),{pace:null,past:null,group:[],draft:null})
+})
+
+test('peloton riders hold varied paces, draft each other and surge smoothly', () => {
+  const companions = createCompanions()
+  const long = course([[0,0,100],[0,.05,100]])
+  companions.start({peloton:true,target:2.5,kg:75})
+  const start = companions.positions(0,0).group
+  assert.equal(start.length, groupRiders.length)
+  assert.ok(new Set(start.map(r => r.lane)).size > 3)
+  for (let t = 0; t < 120; t++) companions.step(long,1)
+  const after = companions.positions(120,0).group
+  const distances = after.map(r => r.distance)
+  assert.ok(Math.max(...distances)-Math.min(...distances) > 3)
+  assert.ok(after.some(r => r.drafting))
+  assert.ok(new Set(after.map(r => r.watts)).size > 3)
+  companions.start({})
+  assert.deepEqual(companions.positions(0,0).group,[])
+})
+
+test('group power changes gradually', () => {
+  const rider = groupRiders[0]
+  for (let t = 0; t < 100; t++)
+    assert.ok(Math.abs(groupPower(rider,200,t+1)-groupPower(rider,200,t)) < 4)
+})
+
+test('draft source picks the nearest rider ahead and reports drag savings', () => {
+  const near = draftSource(100,[{id:'far',distance:125},{id:'near',distance:103},{id:'behind',distance:95}])
+  assert.equal(near.id,'near')
+  assert.equal(near.gap,3)
+  assert.ok(near.factor > 0 && near.factor <= .3)
+  assert.equal(draftSource(100,[{id:'behind',distance:99},{id:'far',distance:140}]),null)
+})
+
+test('the rider drafts a pace partner through the shared draft source', () => {
+  const companions = createCompanions()
+  companions.start({pace:true,target:3,kg:75})
+  companions.step(track,0)
+  const positions = companions.positions(0,-5)
+  assert.equal(positions.draft.id,'Pace partner')
 })

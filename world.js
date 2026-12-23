@@ -7,7 +7,7 @@ import {atmosphere,defaultLighting} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 import {createRider} from './rider.js'
 import {advanceCrank,advanceWheel,standingEffort} from './rider-motion.js'
-import {draftStrength,paceFormationOffset} from './companions.js'
+import {draftStrength,groupRiders,paceFormationOffset} from './companions.js'
 import {resolveSeason,seasonKey,seasonSelection,seasonUniforms,weatherFor,weatherKey} from './seasons.js'
 import {snowfall} from './snowfall.js'
 
@@ -365,6 +365,23 @@ export function world(canvas,onError) {
   const past = companion('#b260e0','#743d9c',.52)
   pace.quality(qualities[level])
   past.quality(qualities[level])
+  const pack = groupRiders.map(({jersey,paint}) => {
+    const cyclist = companion(jersey,paint)
+    cyclist.quality(qualities[level])
+    cyclist.body.visible = false
+    return cyclist
+  })
+  const labelLayer = document.createElement('div')
+  labelLayer.className = 'rider-labels'
+  const labels = groupRiders.map(({jersey}) => {
+    const label = document.createElement('div')
+    label.style.setProperty('--jersey',jersey)
+    label.className = 'rider-label'
+    label.hidden = true
+    labelLayer.append(label)
+    return label
+  })
+  document.body.append(labelLayer)
   const draftMaterial = new T.MeshBasicMaterial({
     color:'#74e4f3',transparent:true,opacity:0,depthWrite:false
   })
@@ -374,12 +391,12 @@ export function world(canvas,onError) {
     stream.position.x = x
     draftWake.add(stream)
   }
-  scene.add(rider.body,pace.body,past.body,draftWake,snow.points)
+  scene.add(rider.body,pace.body,past.body,...pack.map(cyclist => cyclist.body),draftWake,snow.points)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
-  let current, peaks, lastDistance, lastCinema, lastPace, lastPast, redraw = true, mode
+  let current, peaks, lastDistance, lastCinema, lastPace, lastPast, lastGroup, redraw = true, mode
   let phase = .75, roll = 0, stand = 0, look = 0, effort = 0
   const photos = scenery(scene,renderer,() => { redraw = true },seasonal.uniforms)
   const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
@@ -395,6 +412,7 @@ export function world(canvas,onError) {
     rider.quality(config)
     pace.quality(config)
     past.quality(config)
+    for (const cyclist of pack) cyclist.quality(config)
     terrain?.setQuality(config)
     adaptive.reset()
     previousFrame = undefined
@@ -428,9 +446,10 @@ export function world(canvas,onError) {
       previousFrame = undefined
       if (!dt || document.hidden) { adaptive.reset(); warmUntil = now+5000 }
     }
+    const groupKey = companions.group.reduce((sum,rider) => sum+rider.distance,companions.group.length)
     const targetStand = standingEffort(cadence,grade,watts)
     if (!redraw && current === track && d === lastDistance && lastCinema === cinema &&
-      companions.pace === lastPace && companions.past === lastPast &&
+      companions.pace === lastPace && companions.past === lastPast && groupKey === lastGroup &&
       (!dt || (!cadence && stand < .001 && effort < .001))) return
     redraw = false
     const refreshSkyline = current !== track || Math.floor(lastDistance/48) !== Math.floor(d/48)
@@ -439,6 +458,7 @@ export function world(canvas,onError) {
     lastCinema = cinema
     lastPace = companions.pace
     lastPast = companions.past
+    lastGroup = groupKey
     const start = Math.floor(d/48)*48
     const point = track.at(d)
     photos.setCenter(point.x,point.z)
@@ -520,9 +540,14 @@ export function world(canvas,onError) {
     rider.pose(phase,-roll,stand,look,ahead.dot(right),effort,grade)
     rider.body.position.copy(center)
     rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),0,'YXZ')
-    for (const [cyclist,distance,defaultOffset] of [[pace,companions.pace,1.55],[past,companions.past,-1.1]]) {
+    const riders = [[pace,companions.pace,1.55],[past,companions.past,-1.1],
+      ...pack.map((cyclist,i) => [cyclist,companions.group[i]?.distance,companions.group[i]?.lane])]
+    const projected = vec(0,0,0), riderLabels = []
+    riders.forEach(([cyclist,distance,defaultOffset],index) => {
       cyclist.body.visible = distance != null
-      if (distance == null) continue
+      const label = labels[index-2]
+      if (label) label.hidden = distance == null
+      if (distance == null) return
       const direction = position(distance+3).sub(position(distance-3)).normalize()
       const side = direction.clone().cross(vec(0,1,0)).normalize()
       const offset = cyclist === pace ? paceFormationOffset(distance-d) : defaultOffset
@@ -535,15 +560,23 @@ export function world(canvas,onError) {
       cyclist.pose(phase,-advanceWheel(0,distance),0,look,turn,effort,track.grade(distance))
       cyclist.body.position.copy(location)
       cyclist.body.rotation.set(Math.asin(direction.y),Math.atan2(-direction.x,-direction.z),0,'YXZ')
-    }
-    const draft = draftStrength(companions.pace-d)
+      if (label) {
+        const info = companions.group[index-2]
+        projected.copy(location)
+        projected.y += 2.1
+        riderLabels.push([label,projected.clone(),`${info.name} · ${info.watts} W`,distance-d])
+      }
+    })
+    const draftInfo = companions.draft
+    const draft = draftInfo?.strength ?? 0
     draftWake.visible = draft > 0
     canvas.dataset.drafting = draft > 0 ? 'active' : 'inactive'
     if (draft > 0) {
-      const leader = pace.body.position
-      const flow = center.clone().sub(leader)
+      const leader = draftInfo.id === 'Pace partner' ? pace.body
+        : pack[groupRiders.findIndex(rider => rider.name === draftInfo.id)].body
+      const flow = center.clone().sub(leader.position)
       const length = flow.length()
-      draftWake.position.copy(leader).lerp(center,.5)
+      draftWake.position.copy(leader.position).lerp(center,.5)
       draftWake.position.y += .78
       draftWake.quaternion.setFromUnitVectors(vec(0,1,0),flow.normalize())
       draftWake.scale.y = length
@@ -562,6 +595,19 @@ export function world(canvas,onError) {
     const target = center.clone().addScaledVector(forward,live?14:6).addScaledVector(right,cinema?.2:.38)
     target.y += live?.6:cinema?.91:.14
     camera.lookAt(target)
+    camera.updateMatrixWorld()
+    // Nearest riders claim label space first so crowded packs stay readable.
+    const placed = []
+    for (const [label,spot,words,gap] of riderLabels.sort((a,b) => Math.abs(a[3])-Math.abs(b[3]))) {
+      spot.project(camera)
+      const x = Math.round((spot.x+1)/2*canvas.clientWidth), y = Math.round((1-spot.y)/2*canvas.clientHeight)
+      label.hidden = spot.z > 1 || x < 0 || x > canvas.clientWidth || gap < -8 || gap > 40 ||
+        placed.some(([px,py]) => Math.abs(px-x) < 84 && Math.abs(py-y) < 18)
+      if (label.hidden) continue
+      placed.push([x,y])
+      if (label.textContent !== words) label.textContent = words
+      label.style.transform = `translate(${x}px,${y}px) translate(-50%,-100%)`
+    }
     sky.follow(camera,center)
     photos.setLight(sky.sun)
     if (next==='procedural' && (refreshSkyline || mode!=='procedural')) {

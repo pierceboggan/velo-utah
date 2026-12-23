@@ -65,6 +65,15 @@ small,.manual label { display:block; font-size:11px; letter-spacing:1.25px; font
 #gradient[data-gradient=flat] svg { transform:rotate(45deg) }
 .companion-gap { margin-top:8px; color:#8ee7ff }
 #pastGap { color:#e4b7ff }
+.draft-status { margin-top:8px; padding:4px 8px; border-radius:6px; background:#0b3a45; color:#74e4f3; font-weight:700; font-size:13px }
+.peloton { margin:8px 0 0; padding:0; list-style:none; font-size:12px; display:grid; gap:2px }
+.peloton li { display:flex; gap:8px; align-items:center; color:#cfe3ec }
+.peloton li::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--jersey) }
+.peloton li span:first-child { flex:1 }
+.peloton li[data-drafting=true] { color:#74e4f3 }
+.rider-label { position:fixed; left:0; top:0; z-index:0; pointer-events:none; padding:1px 6px; border-radius:10px; background:#0b1620b8; color:#fff; font-size:11px; white-space:nowrap; border-left:3px solid var(--jersey); will-change:transform }
+.rider-label[hidden] { display:none }
+@media (max-width:620px) { .rider-labels { display:none } }
 #alt { margin-left:auto }
 footer { bottom:24px; left:50%; transform:translateX(-50%); width:min(780px,94vw); overflow:hidden }
 .metrics { padding:16px 24px 8px; flex-wrap:wrap; gap:12px }
