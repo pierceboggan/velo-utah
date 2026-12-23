@@ -1,6 +1,8 @@
 import * as T from 'three'
 import {mappedRoadside,inferredRoadside} from './roadside-placement.js'
 import data from './roadside.json'
+import {roadsideDetail} from './roadside-detail-placement.js'
+import {roadsideDetailMeshes} from './roadside-detail.js'
 
 function painted(width,height,paint,repeat) {
   const canvas = document.createElement('canvas')
@@ -59,6 +61,8 @@ const chainLink = () => painted(64,64,(g,w,h) => {
 
 export function roadside() {
   const group = new T.Group()
+  const detail = roadsideDetailMeshes()
+  group.add(detail.group)
   const box = new T.BoxGeometry(1,1,1)
   const shapes = {
     rail:new T.BoxGeometry(.16,1,.25),
@@ -121,8 +125,8 @@ export function roadside() {
     group.add(new T.LineSegments(geometry,material))
   }
   function clear() {
-    while (group.children.length) {
-      const mesh = group.children.at(-1)
+    detail.clear()
+    for (const mesh of group.children.filter(child => child!==detail.group)) {
       mesh.removeFromParent()
       if (mesh.isInstancedMesh) mesh.dispose()
       else mesh.geometry.dispose()
@@ -297,8 +301,9 @@ export function roadside() {
       o.scale.set(length,2.5,1)
     })
     fenceMap.repeat.set(10,6)
+    detail.set(roadsideDetail(track,d,radius,ground,center))
     lifts(mapped.lines.filter(l => l.kind==='aerialway'),inside)
     power(mapped.lines.filter(l => l.kind==='power'),mapped.poles,inside)
   }
-  return {group,update,clear}
+  return {group,update,clear,focus:detail.focus,detailStats:() => detail.stats}
 }
