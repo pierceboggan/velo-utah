@@ -858,6 +858,12 @@ function frame(now) {
       $('workoutProgress').setAttribute('aria-valuenow',progress.toFixed(0))
       $('workoutProgress').firstElementChild.style.width=`${progress}%`
     }
+    text('distance',miles(d))
+    remainingText(d)
+    text('gain',feet(point.gain))
+    text('alt',feet(point.y)+' ft')
+    text('grade',grade.toFixed(1)+'%')
+    marker('location',d)
   }
   draw(track,d,{cadence,dt:running ? dt : 0,grade,watts,
     cinema:document.body.classList.contains('cinema'),companions:positions})
