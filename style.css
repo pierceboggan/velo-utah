@@ -46,6 +46,18 @@ strong { font-size:22px }
 #workoutName { overflow-wrap:anywhere; margin-bottom:6px }
 #workoutTarget { display:block; margin:5px 0; font-size:30px; color:#fff }
 #workoutStep { color:#e0e9ef; font-size:12px }
+#workoutNext { margin-top:4px; color:#b8c7d1; font-size:12px }
+#workoutActual { margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums }
+#workoutActual[data-state=on] { color:#6be38b }
+#workoutActual[data-state=high] { color:#ff8a5c }
+#workoutActual[data-state=low] { color:#7fc4ff }
+#workoutStep.soon { color:#ffd166; font-weight:700 }
+#workoutLibrary, #builderBlocks { margin:6px 0; padding-left:0; list-style:none }
+#workoutLibrary li, #builderBlocks li { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 0; font-size:13px }
+.builder-fields { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 }
+.builder-fields label { display:flex; flex-direction:column; font-size:11px; width:90px }
+.builder-fields input { width:100% }
+#workouts h3 { margin:12px 0 4px }
 #workoutProgress { height:5px; overflow:hidden; margin-top:10px; border-radius:99px; background:#ffffff26 }
 #workoutProgress span { display:block; width:0; height:100%; border-radius:inherit; background:var(--accent); transition:width .25s linear }
 #choose { background:transparent; padding:0; width:100%; font-size:19px; text-align:left }

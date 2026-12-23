@@ -46,6 +46,8 @@
       <small id="workoutName"></small>
       <strong id="workoutTarget"></strong>
       <div id="workoutStep"></div>
+      <div id="workoutNext"></div>
+      <div id="workoutActual" data-state=""></div>
       <div id="workoutProgress" role="progressbar" aria-label="Workout progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
     </div>
   </aside>
@@ -168,6 +170,20 @@
     <label class="row">FTP (watts) <input id="ftp" type="number" min="1" max="2000" step="1" value="200" required></label>
     <p>Targets are guidance only. Trainer grade control is unchanged.</p>
     <button id="starter">Start starter session</button>
+    <h3>Library</h3>
+    <ul id="workoutLibrary"></ul>
+    <h3>Builder</h3>
+    <label class="row">Name <input id="builderName" maxlength="60" placeholder="My workout"></label>
+    <div class="row builder-add">
+      <select id="blockType" aria-label="Block type"></select>
+      <button id="blockAdd" type="button">Add block</button>
+    </div>
+    <div id="blockFields" class="builder-fields"></div>
+    <ol id="builderBlocks"></ol>
+    <div class="row">
+      <button id="builderSave" type="button">Save to library</button>
+      <button id="builderStart" type="button">Save &amp; start</button>
+    </div>
     <label class="import">Import a ZWO workout<input id="workoutFile" type="file" accept=".zwo,application/xml,text/xml"></label>
     <p id="workoutError" role="alert"></p>
     <button id="workoutClear">Remove workout</button>

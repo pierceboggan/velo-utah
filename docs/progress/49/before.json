@@ -1,0 +1,66 @@
+{
+  "generatedAt": "2026-12-23T02:23:52.319Z",
+  "conditions": {
+    "browser": "Chromium headless with SwiftShader software WebGL (CPU rendering)",
+    "quality": "medium",
+    "season": "summer",
+    "lighting": "midday",
+    "deviceScaleFactor": 1,
+    "sampleSeconds": 12,
+    "caveat": "Frame times are software-rendered and are not hardware-GPU numbers; draw-call and triangle counts are renderer-independent."
+  },
+  "results": {
+    "desktop": {
+      "500": {
+        "intervals": 18,
+        "renderedFrames": 19,
+        "frameP50Ms": 650,
+        "frameP95Ms": 2499.9,
+        "drawCallsPerRenderedFrame": 156.2,
+        "trianglesPerRenderedFrame": 504799
+      },
+      "2000": {
+        "intervals": 18,
+        "renderedFrames": 19,
+        "frameP50Ms": 650,
+        "frameP95Ms": 5149.9,
+        "drawCallsPerRenderedFrame": 150.1,
+        "trianglesPerRenderedFrame": 996932
+      },
+      "4200": {
+        "intervals": 13,
+        "renderedFrames": 14,
+        "frameP50Ms": 1149.9,
+        "frameP95Ms": 2433.3,
+        "drawCallsPerRenderedFrame": 153.7,
+        "trianglesPerRenderedFrame": 843155
+      }
+    },
+    "mobile": {
+      "500": {
+        "intervals": 22,
+        "renderedFrames": 23,
+        "frameP50Ms": 566.6,
+        "frameP95Ms": 1000,
+        "drawCallsPerRenderedFrame": 142,
+        "trianglesPerRenderedFrame": 440291
+      },
+      "2000": {
+        "intervals": 16,
+        "renderedFrames": 16,
+        "frameP50Ms": 849.9,
+        "frameP95Ms": 1250,
+        "drawCallsPerRenderedFrame": 136.8,
+        "trianglesPerRenderedFrame": 906792
+      },
+      "4200": {
+        "intervals": 18,
+        "renderedFrames": 19,
+        "frameP50Ms": 666.6,
+        "frameP95Ms": 2983.2,
+        "drawCallsPerRenderedFrame": 139.3,
+        "trianglesPerRenderedFrame": 899939
+      }
+    }
+  }
+}

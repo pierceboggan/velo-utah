@@ -10,6 +10,7 @@ import {routeKeyForPoints} from './route-identity.js'
 import {loadRideState,saveCheckpoint,discardCheckpoint,finishRide,readLastCompletedTrace,MAX_SAMPLES} from './ride-recording.js'
 import {createCompanions} from './companions.js'
 import {createGarage} from './garage-settings.js'
+import {builtinLibrary,loadWorkouts,saveWorkout,deleteWorkout,workoutFromBlocks,validateBlock,workoutStatus,powerDelta} from './workout-library.js'
 import {rideAudio} from './ride-audio.js'
 import {soundSettings,soundSettingsKey} from './ride-audio-mix.js'
 
@@ -42,7 +43,7 @@ const audio = rideAudio(error => text('soundError',`Ride audio: ${error.message}
 const companions = createCompanions({readLastCompletedTrace})
 let track, ride, running = false, starting = false, project, selected, activity, latest
 let selection = 0, traceAvailable = false, started = false
-let workout = null, workoutStart = 0, workoutAt
+let workout = null, workoutStart = 0, workoutAt = workoutStatus
 let profileMin = 0, profileRise = 1
 if (new URLSearchParams(location.search).get('test')==='1') {
   window.__veloTest = {
@@ -50,6 +51,7 @@ if (new URLSearchParams(location.search).get('test')==='1') {
       if (!Number.isFinite(distance) || distance<0 || distance>track.length) throw Error('Invalid ride distance')
       ride.distance = distance
     },
+    skyLook:draw.setSkyLook,
     stats:draw.stats,cells:draw.cellArrays,loadRideState
   }
 }
@@ -380,6 +382,7 @@ try {
 $('workoutChoose').onclick = () => {
   pause()
   text('workoutError','')
+  renderLibrary()
   $('workouts').showModal()
 }
 function chooseWorkout(selected,evaluate) {
@@ -395,8 +398,8 @@ function chooseWorkout(selected,evaluate) {
 $('starter').onclick = async () => {
   if (!$('ftp').reportValidity()) return
   try {
-    const {starterWorkout,workoutAt} = await import('./workout.js')
-    if ($('workouts').open) chooseWorkout(starterWorkout,workoutAt)
+    const {starterWorkout} = await import('./workout.js')
+    if ($('workouts').open) chooseWorkout(starterWorkout,workoutStatus)
   } catch (error) {
     text('workoutError',error.message)
   }
@@ -405,14 +408,89 @@ $('workoutFile').onchange = async event => {
   const file = event.target.files[0]
   if (!file) return
   try {
-    const [{parseWorkout,workoutAt},source] = await Promise.all([import('./workout.js'),file.text()])
-    if ($('workouts').open) chooseWorkout(parseWorkout(source),workoutAt)
+    const [{parseWorkout},source] = await Promise.all([import('./workout.js'),file.text()])
+    if ($('workouts').open) chooseWorkout(parseWorkout(source),workoutStatus)
     text('workoutError','')
   } catch (error) {
     text('workoutError',error.message)
   }
   event.target.value = ''
 }
+const blockFields = {
+  warmup:[['duration','Seconds',300],['low','Start %FTP',50],['high','End %FTP',75]],
+  cooldown:[['duration','Seconds',300],['low','Start %FTP',60],['high','End %FTP',40]],
+  steady:[['duration','Seconds',600],['low','%FTP',80]],
+  free:[['duration','Seconds',300]],
+  intervals:[['repeat','Repeats',5],['on','On seconds',180],['onPower','On %FTP',110],['off','Off seconds',120],['offPower','Off %FTP',50]]
+}
+let draftBlocks = []
+const blockLabel = b => b.type === 'intervals'
+  ? `${b.repeat}\u00d7 ${b.on}s @ ${b.onPower}% / ${b.off}s @ ${b.offPower}%`
+  : `${b.type} ${b.duration}s${b.type === 'free' ? '' : ` @ ${b.low}${b.high !== b.low ? `\u2192${b.high}` : ''}%`}`
+function renderBlockFields() {
+  const box = $('blockFields')
+  box.replaceChildren(...blockFields[$('blockType').value].map(([key,label,value]) => {
+    const l = document.createElement('label'), i = document.createElement('input')
+    i.type = 'number'; i.dataset.key = key; i.value = value; l.append(label,i)
+    return l
+  }))
+}
+function renderDraft() {
+  $('builderBlocks').replaceChildren(...draftBlocks.map((b,index) => {
+    const li = document.createElement('li'), x = document.createElement('button')
+    x.type = 'button'; x.textContent = 'Remove'; x.setAttribute('aria-label',`Remove block ${index+1}`)
+    x.onclick = () => { draftBlocks.splice(index,1); renderDraft() }
+    li.append(blockLabel(b),x)
+    return li
+  }))
+}
+function renderLibrary() {
+  const items = [...builtinLibrary(),...loadWorkouts()]
+  $('workoutLibrary').replaceChildren(...items.map(item => {
+    const li = document.createElement('li'), go = document.createElement('button')
+    go.type = 'button'; go.textContent = 'Start'; go.setAttribute('aria-label',`Start ${item.name}`)
+    go.onclick = () => chooseWorkout(item,workoutStatus)
+    const label = document.createElement('span')
+    label.textContent = `${item.name} \u00b7 ${formatTime(item.total)}`
+    li.append(label,go)
+    if (!item.builtin) {
+      const del = document.createElement('button')
+      del.type = 'button'; del.textContent = 'Delete'; del.setAttribute('aria-label',`Delete ${item.name}`)
+      del.onclick = () => { deleteWorkout(item.id); renderLibrary() }
+      li.append(del)
+    }
+    return li
+  }))
+}
+async function builderSave(start) {
+  try {
+    const workout = workoutFromBlocks($('builderName').value,draftBlocks)
+    if (start && !$('ftp').reportValidity()) return
+    const saved = saveWorkout(workout)
+    text('workoutError','')
+    renderLibrary()
+    if (start) chooseWorkout(saved,workoutStatus)
+  } catch (error) {
+    text('workoutError',error.message)
+  }
+}
+$('blockType').replaceChildren(...[['warmup','Warmup'],['steady','Steady state'],['intervals','Intervals'],['cooldown','Cooldown'],['free','Free ride']]
+  .map(([v,l]) => new Option(l,v)))
+$('blockType').onchange = renderBlockFields
+$('blockAdd').onclick = async () => {
+  const block = {type:$('blockType').value}
+  for (const i of $('blockFields').querySelectorAll('input')) block[i.dataset.key] = i.valueAsNumber
+  try {
+    draftBlocks.push(validateBlock(block))
+    text('workoutError','')
+    renderDraft()
+  } catch (error) {
+    text('workoutError',error.message)
+  }
+}
+$('builderSave').onclick = () => builderSave(false)
+$('builderStart').onclick = () => builderSave(true)
+renderBlockFields()
 $('workoutClear').onclick = () => {
   workout = null
   $('workoutDisplay').hidden = true
@@ -880,6 +958,11 @@ function frame(now) {
       const step = workoutAt(workout,elapsed,$('ftp').valueAsNumber)
       text('workoutTarget',!$('ftp').checkValidity() ? 'Set FTP' : step ? step.watts === null ? 'Free ride' : `${step.watts} W` : 'Workout complete')
       text('workoutStep',step ? `${step.label} · ${formatTime(Math.ceil(step.remaining))} remaining` : '')
+      $('workoutStep').classList.toggle('soon',!!step?.next && step.remaining <= 10)
+      text('workoutNext',step?.next ? `Next: ${step.next.label}${step.next.watts === null ? '' : ` · ${step.next.watts} W`}` : '')
+      const delta = step && powerDelta(step.watts,watts)
+      text('workoutActual',delta ? `Actual ${Math.round(watts)} W (${delta.diff > 0 ? '+' : ''}${delta.diff} W)` : '')
+      $('workoutActual').dataset.state = delta?.state ?? ''
       const progress = Math.min(100,100*elapsed/workout.total)
       $('workoutProgress').setAttribute('aria-valuenow',progress.toFixed(0))
       $('workoutProgress').firstElementChild.style.width=`${progress}%`

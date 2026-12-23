@@ -417,6 +417,7 @@ diffuseColor *= mix(texture2D(map,vMapUv),texture2D(wornMap,vMapUv),vWear);`)
   }
 
   function update(course,x,z,d) {
+    roadsideDetails.focus(x,z)
     if (course!==track) {
       job?.iterator.return()
       job = undefined

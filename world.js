@@ -396,7 +396,7 @@ export function world(canvas,onError) {
   const roads = new T.Group()
   scene.add(fallback,roads)
   const chunks = new Map()
-  let current, peaks, lastDistance, lastCinema, lastPace, lastPast, lastGroup, redraw = true, mode
+  let current, peaks, lastDistance, lastCinema, lastPace, lastPast, lastGroup, redraw = true, mode, skyLook
   let phase = .75, roll = 0, stand = 0, look = 0, effort = 0
   const photos = scenery(scene,renderer,() => { redraw = true },seasonal.uniforms)
   const terrain = land(() => { redraw = true },(x,z) => photos.elevation(x,z),qualities[level],onError,seasonal.uniforms)
@@ -595,6 +595,12 @@ export function world(canvas,onError) {
     const target = center.clone().addScaledVector(forward,live?14:6).addScaledVector(right,cinema?.2:.38)
     target.y += live?.6:cinema?.91:.14
     camera.lookAt(target)
+    if (skyLook) {
+      // test hook: aim at the sun (yaw ignored) or offset the ride view, to frame the sky
+      if (skyLook.sun) camera.lookAt(camera.position.clone().add(sky.sun.position.clone().sub(sky.sun.target.position)))
+      else camera.rotateY(skyLook.yaw)
+      camera.rotateX(skyLook.pitch)
+    }
     camera.updateMatrixWorld()
     // Nearest riders claim label space first so crowded packs stay readable.
     const placed = []
@@ -637,6 +643,7 @@ export function world(canvas,onError) {
     const chunk = Math.floor(lastDistance/48)*48
     return [chunk-48,chunk,chunk+48,chunk+96].flatMap(key => chunks.get(key)?.userData.crowns ?? [])
   }
+  draw.setSkyLook = look => { skyLook = look; redraw = true }
   draw.lighting = name => {
     sky.set(name)
     localStorage.setItem('velo-utah:lighting',name)
