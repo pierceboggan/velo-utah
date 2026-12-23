@@ -11,6 +11,7 @@ const SHADOW = 40, CLOUD_H = 1900
 
 const P = {
   dawn: {
+    glare:1.1, hz:.7, split:[[1.03,.98,1.04],[1.05,.97,.9]],
     label:'Dawn', az:72, el:4.5, skyLift:1, cloudLift:2.5,
     sun:3.4, sunTint:[1,.9,.92], hemi:['#93a7d8','#6e6058',1.05], shadow:.85,
     E:1.25, ray:.8, mie:1.7, g:.8, amb:[.03,.04,.085], disc:60,
@@ -20,6 +21,7 @@ const P = {
     lift:[.012,.004,.03], gamma:[1,.98,1.02], gain:[1.03,.97,.97], sat:1.05, con:.1, vig:.3, cshadow:.25
   },
   golden: {
+    glare:1.2, hz:.65, split:[[.98,.99,1.05],[1.07,.98,.86]],
     label:'Golden hour', az:258, el:12, skyLift:0, cloudLift:1,
     sun:4.4, sunTint:[1,.93,.85], hemi:['#9fb4dc','#7a6a4a',1.35], shadow:.9,
     E:1.3, ray:.78, mie:1.4, g:.72, amb:[.03,.045,.09], disc:70,
@@ -29,6 +31,7 @@ const P = {
     lift:[.015,.006,.025], gamma:[1.02,1,.98], gain:[1.06,.99,.92], sat:1.12, con:.1, vig:.3, cshadow:.4
   },
   midday: {
+    glare:.6, hz:.45, split:[[.98,1,1.04],[1.02,1,.97]],
     label:'Midday', az:165, el:62, skyLift:0, cloudLift:0,
     sun:4.7, sunTint:[1,.97,.93], hemi:['#a8c8f0','#7a7458',1.15], shadow:.92,
     E:1.15, ray:.78, mie:1, g:.76, amb:[.02,.04,.09], disc:90,
@@ -39,6 +42,7 @@ const P = {
   },
   // Cloudless high-pressure noon: cerulean sky, hard sun, crisp dark canopy shadows. Season sets the sun height.
   clear: {
+    glare:.5, hz:.4, split:[[.97,1,1.05],[1.01,1,.98]],
     label:'Clear midday', az:172, el:50, skyLift:0, cloudLift:0,
     sun:5.2, sunTint:[1,.98,.95], hemi:['#9cc0ec','#6e6248',.8], shadow:.97,
     E:1, ray:1.08, mie:.3, g:.8, amb:[.008,.024,.08], disc:90,
@@ -48,6 +52,7 @@ const P = {
     lift:[0,.002,.01], gamma:[1,1,1.02], gain:[1.02,1,.98], sat:1.16, con:.2, vig:.2, cshadow:0
   },
   dusk: {
+    glare:.7, hz:.8, split:[[.95,.97,1.08],[1.06,.94,.92]],
     label:'Dusk', az:292, el:-1.2, skyLift:2.6, cloudLift:4.5, lightEl:4,
     sun:.7, sunTint:[1,.55,.45], hemi:['#5a6fae','#3c3440',1.7], shadow:.5,
     E:2.2, ray:.8, mie:1.6, g:.75, amb:[.02,.03,.075], disc:0,
@@ -104,7 +109,8 @@ void main(){
 const SKY_F = `
 ${ATMOS}
 uniform vec3 uCam, uCloudSun, uCloudAmb;
-uniform float uDisc, uCirrus;
+uniform vec3 uHazeTint;
+uniform float uDisc, uCirrus, uHz;
 varying vec3 vDir;
 void main(){
   vec3 dir = normalize(vDir);
@@ -142,6 +148,10 @@ void main(){
     float k = fade*uCloud.y*exp(-t0/80000.);
     col = mix(col,L,a*k);
   } else col *= 1.+dir.y*2.;
+  // distance haze band: the sky bleeds into the same colour the terrain fog fades to, so the horizon has no seam
+  float mu2 = dot(dir,uSun);
+  vec3 hc = (uE*uSunT*(.25+phaseM(mu2,.5)*2.)+uAmb*4.)*uHazeTint;
+  col = mix(col,hc,uHz*exp(-max(dir.y,0.)*14.)*(1.-.55*smoothstep(.9,1.,mu2)));
   gl_FragColor = vec4(col,1.);
 }`
 
@@ -172,10 +182,10 @@ const FINAL_F = `
 ${ATMOS}
 uniform sampler2D tColor, tDepth, tB1, tB2;
 uniform mat4 uProjInv, uCamWorld;
-uniform vec3 uCam, uFogTint, uLift, uGamma, uGain;
+uniform vec3 uCam, uFogTint, uLift, uGamma, uGain, uSplitS, uSplitH, uSunScr;
 uniform vec4 uFog;
 uniform vec2 uRes;
-uniform float uNear, uFar, uTime, uAerial, uHaze, uExposure, uBloom, uVig, uSat, uCon, uCShadow;
+uniform float uGlare, uNear, uFar, uTime, uAerial, uHaze, uExposure, uBloom, uVig, uSat, uCon, uCShadow;
 varying vec2 vUv;
 float hash(vec2 p){vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z);}
 vec3 aces(vec3 v){
@@ -187,9 +197,9 @@ vec3 srgb(vec3 c){c = clamp(c,0.,1.); return mix(c*12.92,1.055*pow(c,vec3(1./2.4
 void main(){
   vec3 c = texture2D(tColor,vUv).rgb;
   float z = texture2D(tDepth,vUv).r;
+  vec4 v = uProjInv*vec4(vUv*2.-1.,1.,1.);
+  vec3 rv = v.xyz/v.w, dir = normalize(mat3(uCamWorld)*rv);
   if (z < 1.) {
-    vec4 v = uProjInv*vec4(vUv*2.-1.,1.,1.);
-    vec3 rv = v.xyz/v.w, dir = normalize(mat3(uCamWorld)*rv);
     float vz = uNear*uFar/((uFar-uNear)*z-uFar), d = length(rv*(vz/rv.z));
     vec3 wp = uCam+dir*d;
     if (uCShadow > 0.) {
@@ -205,9 +215,21 @@ void main(){
     vec3 fc = (uE*uSunT*(.25+phaseM(mu,.5)*2.)+uAmb*4.)*uFogTint;
     c = mix(fc,c,exp(-min(od,30.)));
   }
+  // veiling sun glare: scatters in the lens, so it washes over terrain too, and is cut by whatever covers the disc
+  if (uGlare > 0. && uSunScr.z > 0.) {
+    float vis = 0.;
+    for (int i = 0; i < 5; i++) {
+      vec2 o = i == 0 ? vec2(0.) : vec2(i < 3 ? (i == 1 ? -1. : 1.) : 0., i < 3 ? 0. : (i == 3 ? -1. : 1.))*.012;
+      vis += step(.99999,texture2D(tDepth,clamp(uSunScr.xy+o,.001,.999)).r);
+    }
+    float m = max(dot(dir,uSun),0.), up = smoothstep(-.03,.05,uSun.y);
+    float g = pow(m,2000.)*2.+pow(m,220.)*.45+pow(m,24.)*.05+pow(m,8.)*.01;
+    c += uSunT*uE*uGlare*g*vis*.45*up;
+  }
   c += texture2D(tB1,vUv).rgb*uBloom+texture2D(tB2,vUv).rgb*uBloom*1.4;
   c = aces(c*uExposure);
   c = srgb(c);
+  c *= mix(uSplitS,uSplitH,smoothstep(.15,.85,dot(c,vec3(.2126,.7152,.0722))));
   c = uGain*(c+uLift*(1.-c));
   c = pow(max(c,0.),1./uGamma);
   c = mix(c,c*c*(3.-2.*c),uCon);
@@ -254,7 +276,7 @@ export function atmosphere(renderer, scene) {
     uCloud:{value:new T.Vector4(.5,1,0,0)}, uWind:{value:new T.Vector2()}, uCam:{value:new T.Vector3()}
   }
   const skyMat = new T.ShaderMaterial({
-    uniforms:{...shared, uCloudSun:{value:new T.Vector3()}, uCloudAmb:{value:new T.Vector3()}, uDisc:{value:0}, uCirrus:{value:0}},
+    uniforms:{...shared, uCloudSun:{value:new T.Vector3()}, uCloudAmb:{value:new T.Vector3()}, uDisc:{value:0}, uCirrus:{value:0}, uHz:{value:0}, uHazeTint:{value:new T.Vector3()}},
     vertexShader:SKY_V, fragmentShader:SKY_F, side:T.BackSide, depthWrite:false, fog:false
   })
   const dome = new T.Mesh(new T.SphereGeometry(10,48,24),skyMat)
@@ -293,6 +315,7 @@ export function atmosphere(renderer, scene) {
   const final = mat(FINAL_F,{...shared,
     tColor:{value:target.texture}, tDepth:{value:target.depthTexture}, tB1:{value:bloom[0].texture}, tB2:{value:bloom[2].texture},
     uProjInv:{value:new T.Matrix4()}, uCamWorld:{value:new T.Matrix4()}, uFogTint:{value:new T.Vector3()},
+    uSplitS:{value:new T.Vector3(1,1,1)}, uSplitH:{value:new T.Vector3(1,1,1)}, uSunScr:{value:new T.Vector3()}, uGlare:{value:0},
     uLift:{value:new T.Vector3()}, uGamma:{value:new T.Vector3()}, uGain:{value:new T.Vector3()},
     uFog:{value:new T.Vector4()}, uRes:{value:new T.Vector2()}, uNear:{value:.1}, uFar:{value:1e4}, uTime:{value:0},
     uAerial:{value:1}, uHaze:{value:0}, uExposure:{value:1}, uBloom:{value:0}, uVig:{value:0}, uSat:{value:1}, uCon:{value:0}, uCShadow:{value:0}
@@ -338,6 +361,8 @@ export function atmosphere(renderer, scene) {
     v3(skyMat.uniforms.uCloudAmb,p.cAmb)
     skyMat.uniforms.uDisc.value = p.disc
     skyMat.uniforms.uCirrus.value = p.cirrus
+    skyMat.uniforms.uHz.value = snow ? p.hz*1.25 : p.hz
+    v3(skyMat.uniforms.uHazeTint,p.fogTint)
     const lt = transmit(p,Math.max(lightEl,.5))
     const m = Math.max(lt.x,lt.y,lt.z)
     sun.color.setRGB(lt.x/m*p.sunTint[0],lt.y/m*p.sunTint[1],lt.z/m*p.sunTint[2],T.LinearSRGBColorSpace)
@@ -348,6 +373,7 @@ export function atmosphere(renderer, scene) {
     hemi.intensity = p.hemi[2]
     const f = final.uniforms
     f.uFog.value.set(...p.fog); v3(f.uFogTint,p.fogTint)
+    v3(f.uSplitS,p.split[0]); v3(f.uSplitH,p.split[1]); f.uGlare.value = p.glare*(snow ? .5 : storm ? .3 : 1)
     v3(f.uLift,p.lift); v3(f.uGamma,p.gamma); v3(f.uGain,p.gain)
     f.uAerial.value = p.aerial; f.uHaze.value = p.haze; f.uExposure.value = p.exposure
     f.uBloom.value = p.bloom; f.uVig.value = p.vig; f.uSat.value = p.sat; f.uCon.value = p.con; f.uCShadow.value = p.cshadow
@@ -385,6 +411,7 @@ export function atmosphere(renderer, scene) {
     final.uniforms.uRes.value.set(w,h)
   }
 
+  const sunView = new T.Vector4()
   const render = camera => {
     resize()
     const t = performance.now()/1000
@@ -399,6 +426,10 @@ export function atmosphere(renderer, scene) {
     f.uProjInv.value.copy(camera.projectionMatrixInverse)
     f.uCamWorld.value.copy(camera.matrixWorld)
     f.uNear.value = camera.near; f.uFar.value = camera.far; f.uTime.value = t
+    sunView.set(shared.uSun.value.x,shared.uSun.value.y,shared.uSun.value.z,0).applyMatrix4(camera.matrixWorldInverse)
+    const front = sunView.z < -1e-3
+    sunView.applyMatrix4(camera.projectionMatrix)
+    f.uSunScr.value.set(front ? sunView.x/sunView.w*.5+.5 : 0,front ? sunView.y/sunView.w*.5+.5 : 0,front ? 1 : 0)
     bright.uniforms.uTexel.value.set(1/w,1/h)
     pass(bright,bloom[0])
     blur.uniforms.tSrc.value = bloom[0].texture; blur.uniforms.uDir.value.set(1/bloom[0].width,0); pass(blur,bloom[1])

@@ -50,6 +50,7 @@ if (new URLSearchParams(location.search).get('test')==='1') {
       if (!Number.isFinite(distance) || distance<0 || distance>track.length) throw Error('Invalid ride distance')
       ride.distance = distance
     },
+    skyLook:draw.setSkyLook,
     stats:draw.stats,cells:draw.cellArrays,loadRideState
   }
 }
