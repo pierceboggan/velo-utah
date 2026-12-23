@@ -1,4 +1,4 @@
-import {routes,course,readGPX,advance,draftFactor,smoothReading} from './ride.js'
+import {routes,course,readGPX,advance,smoothReading} from './ride.js'
 import {routePreview,routeRemaining} from './climb.js'
 import {connect,GradeNotConfirmed} from './devices.js'
 import {world} from './world.js'
@@ -236,9 +236,35 @@ function reset() {
   if (!storageError) message('')
 }
 
+const groupRows = []
+function groupHud(positions, d) {
+  const list = $('peloton'), riders = positions.group
+  list.hidden = riders.length === 0
+  const draft = positions.draft
+  $('draftStatus').hidden = !draft
+  if (draft) text('draftStatus',`Drafting ${draft.id} · ${draft.gap.toFixed(1)} m · ${Math.round(draft.factor*100)}% less drag`)
+  if (!riders.length) return
+  const sorted = [...riders].sort((a,b) => b.distance-a.distance)
+  while (groupRows.length < sorted.length) {
+    const row = document.createElement('li')
+    row.append(document.createElement('span'),document.createElement('span'),document.createElement('span'))
+    list.append(row)
+    groupRows.push(row)
+  }
+  sorted.forEach((rider,i) => {
+    const row = groupRows[i], gap = Math.round(rider.distance-d)
+    row.style.setProperty('--jersey',rider.jersey)
+    row.dataset.drafting = rider.drafting
+    row.children[0].textContent = rider.name
+    row.children[1].textContent = `${gap > 0 ? '+' : ''}${gap} m`
+    row.children[2].textContent = `${rider.watts} W`
+  })
+}
+
 function companionControls(locked) {
   $('paceEnabled').disabled = locked
-  $('paceTarget').disabled = locked || !$('paceEnabled').checked
+  $('pelotonEnabled').disabled = locked
+  $('paceTarget').disabled = locked || !($('paceEnabled').checked || $('pelotonEnabled').checked)
   $('pastEnabled').disabled = locked || !traceAvailable
 }
 
@@ -478,7 +504,7 @@ $('summaryDownload').onclick = () => {
 $('summary').addEventListener('click',event => {
   if (event.target === $('summary')) $('summary').close()
 })
-$('paceEnabled').onchange = () => companionControls(started && ride.distance < track.length)
+$('paceEnabled').onchange = $('pelotonEnabled').onchange = () => companionControls(started && ride.distance < track.length)
 
 function clearControl() {
   resistance = null
@@ -802,7 +828,7 @@ async function toggleRide(event) {
   }
   if (!started) {
     companions.start({pace:$('paceEnabled').checked,target:$('paceTarget').valueAsNumber,
-      kg:$('kg').valueAsNumber,past:$('pastEnabled').checked})
+      kg:$('kg').valueAsNumber,past:$('pastEnabled').checked,peloton:$('pelotonEnabled').checked})
     companions.step(track,ride.time)
     started = true
     companionControls(true)
@@ -886,8 +912,7 @@ function frame(now) {
   }
   if (running) {
     const previousTime = ride.time
-    const paceDistance = companions.positions(ride.time).pace
-    const draft = paceDistance === null ? 0 : draftFactor(paceDistance-ride.distance)
+    const draft = companions.positions(ride.time,ride.distance).draft?.factor ?? 0
     advance(ride,track,watts,$('kg').valueAsNumber,dt,draft)
     companions.step(track,ride.time-previousTime)
     if (ride.distance >= track.length) {
@@ -906,7 +931,7 @@ function frame(now) {
     }
   }
   const d = ride.distance, point = track.at(d), grade = track.grade(d)
-  const positions = companions.positions(ride.time)
+  const positions = companions.positions(ride.time,d)
   if (!running || now-hudLast >= 100) {
     hudLast = now
     for (const [kind,label] of [['pace','Pace partner'],['past','Past ride']]) {
@@ -917,6 +942,7 @@ function frame(now) {
         text(kind+'Gap',`${label}: ${Math.abs(gap)} m ${gap > 0 ? 'ahead' : gap < 0 ? 'behind' : 'alongside'}`)
       }
     }
+    groupHud(positions,d)
     if (running && resistance && now-lastWrite >= 1000 && (lastGrade === undefined || Math.abs(lastGrade-grade) >= .2))
       setGrade(grade)
     text('watts',watts ?? '--')
