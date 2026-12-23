@@ -79,13 +79,20 @@ export function course(points) {
   return {length,gain,path,at,grade,project,unproject,points}
 }
 
-export function advance(ride, track, watts, kg, seconds) {
+export function draftFactor(distanceAhead) {
+  if (!Number.isFinite(distanceAhead) || distanceAhead <= 0 || distanceAhead >= 30) return 0
+  const proximity = 1-distanceAhead/30
+  return .3*proximity*proximity*(3-2*proximity)
+}
+
+export function advance(ride, track, watts, kg, seconds, drafting = 0) {
+  const draft = Number.isFinite(drafting) ? Math.max(0,Math.min(.3,drafting)) : 0
   while (seconds > 0 && ride.distance < track.length) {
     const dt = Math.min(.05,seconds)
     const slope = Math.atan(track.grade(ride.distance)/100)
     const mass = kg+9
     const density = 1.225*Math.exp(-track.at(ride.distance).y/8500)
-    const drag = .5*density*.32*ride.speed**2
+    const drag = .5*density*.32*(1-draft)*ride.speed**2
     const load = mass*9.81*(Math.sin(slope)+.004*Math.cos(slope))
     const drive = .97*watts/Math.max(1,ride.speed)
     const speed = Math.max(0,ride.speed+dt*(drive-load-drag)/mass)
@@ -94,4 +101,12 @@ export function advance(ride, track, watts, kg, seconds) {
     ride.time += dt
     seconds -= dt
   }
+}
+
+export function smoothReading(previous, value, seconds, response = .45) {
+  if (!Number.isFinite(value)) return undefined
+  if (!Number.isFinite(previous) || !Number.isFinite(seconds) || seconds <= 0) return value
+  const tau = Number.isFinite(response) && response > 0 ? response : .45
+  const alpha = 1-Math.exp(-seconds/tau)
+  return previous+(value-previous)*alpha
 }

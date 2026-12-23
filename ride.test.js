@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {advance,course,routes} from './ride.js'
+import {advance,course,draftFactor,routes,smoothReading} from './ride.js'
 import {bikeData,heartData,simulation,controller} from './devices.js'
 import {parkCityTerrain} from './terrain.js'
 
@@ -42,6 +42,31 @@ test('power, grade and mass affect motion, including downhill coasting', () => {
   assert.ok(speed(200,80,95) < speed(200,80))
   assert.ok(speed(0,-80) > flat)
   assert.equal(speed(0,80),0)
+})
+
+test('a nearby pace partner reduces aerodynamic drag only while ahead', () => {
+  assert.equal(draftFactor(-1),0)
+  assert.equal(draftFactor(0),0)
+  assert.equal(draftFactor(30),0)
+  assert.ok(draftFactor(10)>draftFactor(25))
+  assert.ok(draftFactor(10)<.3)
+
+  const track = course([[0,0,100],[0,.1,100]])
+  const sheltered = {time:0,distance:0,speed:0}
+  const exposed = {...sheltered}
+  advance(sheltered,track,200,75,60,draftFactor(10))
+  advance(exposed,track,200,75,60)
+  assert.ok(sheltered.speed>exposed.speed)
+})
+
+test('cadence smoothing filters sensor jumps and clears missing readings', () => {
+  const filtered = smoothReading(80,120,.1)
+  assert.ok(filtered>80 && filtered<120)
+  let settled = filtered
+  for (let i=0;i<20;i++) settled = smoothReading(settled,120,.1)
+  assert.ok(settled>filtered && settled<120)
+  assert.equal(smoothReading(undefined,90,.1),90)
+  assert.equal(smoothReading(90,undefined,.1),undefined)
 })
 
 test('Kamas Loop closes at Kearns without the eastern mountain detour', () => {

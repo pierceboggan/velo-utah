@@ -7,6 +7,7 @@ import {atmosphere,defaultLighting} from './sky.js'
 import {adaptiveQuality,qualities,qualitySelection} from './quality.js'
 import {createRider} from './rider.js'
 import {advanceCrank,advanceWheel,standingEffort} from './rider-motion.js'
+import {draftStrength,paceFormationOffset} from './companions.js'
 import {resolveSeason,seasonKey,seasonSelection,seasonUniforms,weatherFor,weatherKey} from './seasons.js'
 import {snowfall} from './snowfall.js'
 
@@ -332,77 +333,14 @@ function pavement(track,start,elevation,crisp=false) {
   }))
 }
 
-function cyclist(jersey = '#ef572a', ghost = false) {
-  const body = new T.Group()
-  const black = '#151d2c', skin = '#bf7851'
-  function part(geometry,color,position) {
-    const obj = new T.Mesh(geometry,new T.MeshStandardMaterial({
-      color,roughness:.78,transparent:ghost,opacity:ghost ? .55 : 1,depthWrite:!ghost
-    }))
-    obj.position.copy(position)
-    body.add(obj)
-    return obj
-  }
-  function oval(p,x,y,z,color) {
-    const obj = part(new T.SphereGeometry(1,16,12),color,p)
-    obj.scale.set(x,y,z)
-    return obj
-  }
-  function align(obj,a,b) {
-    obj.position.lerpVectors(a,b,.5)
-    obj.scale.y = a.distanceTo(b)
-    obj.quaternion.setFromUnitVectors(vec(0,1,0),b.clone().sub(a).normalize())
-  }
-  function bar(a,b,r,color,r2=r) {
-    const obj = part(new T.CylinderGeometry(r2,r,1,10),color,a)
-    align(obj,a,b)
-    return obj
-  }
-  const axle = vec(0,.34,.52), hub = vec(0,.34,-.52), crank = vec(0,.29,.1)
-  const saddle = vec(0,.99,.2), stem = vec(0,.93,-.41)
-  for (const p of [axle,hub]) {
-    for (const [r,t,c] of [[.32,.022,black],[.29,.009,'#aab6c2']])
-      part(new T.TorusGeometry(r,t,8,48),c,p).rotation.y = PI/2
-    for (let i=0;i<10;i++) bar(p,p.clone().add(vec(0,.29*sin(i*PI/5),.29*cos(i*PI/5))),.002,'#9ba3aa')
-  }
-  for (const [a,b] of [[axle,crank],[axle,saddle],[saddle,crank],[stem,hub],[crank,stem],[saddle,stem]])
-    bar(a,b,.021,'#202a36')
-  bar(vec(-.23,.93,-.42),vec(.23,.93,-.42),.02,black)
-  oval(saddle,.105,.04,.15,black)
-  oval(vec(0,.94,.33),.034,.022,.025,'#ff1811')
-  oval(vec(0,1.08,.16),.191,.147,.18,black)
-  bar(vec(0,1.1,.16),vec(0,1.43,-.23),.157,jersey,.214)
-  bar(vec(0,1.13,.124),vec(0,1.16,.09),.168,'#ffb63c',.173)
-  oval(vec(0,1.55,-.32),.116,.145,.125,skin)
-  oval(vec(0,1.66,-.32),.15,.126,.188,black)
-  for (const x of [-.072,0,.072]) oval(vec(x,1.702,-.293),.018,.082,.151,'#38404a')
-  for (const x of [-.065,.065])
-    bar(vec(x,1.14,.29),vec(x,1.26,.19),.005,'#a73516')
-  const pedals = [-1,1].map(side => {
-    const x = side*.109
-    const shoulder = vec(side*.175,1.4,-.2), elbow = vec(side*.268,1.14,-.24)
-    bar(shoulder,elbow,.085,jersey,.06)
-    oval(shoulder,.085,.085,.085,jersey)
-    bar(elbow,vec(side*.22,.94,-.44),.056,skin,.035)
-    oval(vec(side*.22,.94,-.44),.05,.05,.07,black)
-    const hip = vec(x,1.06,.16)
-    const thigh = bar(hip,crank,.1,black,.069), calf = bar(hip,crank,.064,skin,.036)
-    const sock = bar(hip,crank,.043,black), arm = bar(crank,hip,.014,black)
-    const shoe = oval(crank,.056,.052,.132,black)
-    return phase => {
-      const foot = vec(x,.34+side*.167*cos(phase),.1-side*.167*sin(phase))
-      const mid = hip.clone().lerp(foot,.5)
-      const bend = Math.sqrt(Math.max(0,.46**2-hip.distanceToSquared(mid)))
-      const knee = mid.add(vec(0,hip.z-foot.z,foot.y-hip.y).normalize().multiplyScalar(bend))
-      align(thigh,hip,knee)
-      align(calf,knee,foot)
-      align(sock,foot,foot.clone().lerp(knee,.34))
-      align(arm,vec(x,.29,.1),foot)
-      shoe.position.copy(foot)
-    }
+function companion(jersey,paint,opacity = 1) {
+  const rider = createRider({opacity})
+  rider.appearance({
+    frame:'aero',paint,wheels:'deep',tape:'#172733',jersey,
+    bib:'#172733',pattern:'stripe',helmet:'#e9eef2',skin:'medium',
+    socks:jersey,shoes:'#27303b'
   })
-  body.children.forEach(part => part.castShadow = !ghost)
-  return {body,pedals}
+  return rider
 }
 
 export function world(canvas,onError) {
@@ -423,8 +361,20 @@ export function world(canvas,onError) {
   const snow = snowfall()
   const rider = createRider()
   rider.quality(qualities[level])
-  const pace = cyclist('#14a9db'), past = cyclist('#b260e0',true)
-  scene.add(rider.body,pace.body,past.body,snow.points)
+  const pace = companion('#14a9db','#08799f')
+  const past = companion('#b260e0','#743d9c',.52)
+  pace.quality(qualities[level])
+  past.quality(qualities[level])
+  const draftMaterial = new T.MeshBasicMaterial({
+    color:'#74e4f3',transparent:true,opacity:0,depthWrite:false
+  })
+  const draftWake = new T.Group()
+  for (const x of [-.14,0,.14]) {
+    const stream = new T.Mesh(new T.CylinderGeometry(.008,.034,1,6,1,true),draftMaterial)
+    stream.position.x = x
+    draftWake.add(stream)
+  }
+  scene.add(rider.body,pace.body,past.body,draftWake,snow.points)
   const fallback = new T.Group()
   const roads = new T.Group()
   scene.add(fallback,roads)
@@ -443,6 +393,8 @@ export function world(canvas,onError) {
     renderer.setPixelRatio(Math.min(devicePixelRatio,config.pixelRatio))
     sky.quality(config)
     rider.quality(config)
+    pace.quality(config)
+    past.quality(config)
     terrain?.setQuality(config)
     adaptive.reset()
     previousFrame = undefined
@@ -565,22 +517,37 @@ export function world(canvas,onError) {
     effort += (Number(cadence > 0)-effort)*blend
     look = (look+dt*1.3)%(2*PI)
     const ahead = position(d+12).sub(position(d+3)).normalize()
-    rider.pose(phase,-roll,stand,look,ahead.dot(right),effort)
+    rider.pose(phase,-roll,stand,look,ahead.dot(right),effort,grade)
     rider.body.position.copy(center)
     rider.body.rotation.set(Math.asin(forward.y),Math.atan2(-forward.x,-forward.z),0,'YXZ')
-    for (const [cyclist,distance,offset] of [[pace,companions.pace,.25],[past,companions.past,-1.1]]) {
+    for (const [cyclist,distance,defaultOffset] of [[pace,companions.pace,1.55],[past,companions.past,-1.1]]) {
       cyclist.body.visible = distance != null
       if (distance == null) continue
       const direction = position(distance+3).sub(position(distance-3)).normalize()
       const side = direction.clone().cross(vec(0,1,0)).normalize()
+      const offset = cyclist === pace ? paceFormationOffset(distance-d) : defaultOffset
       const location = position(distance).addScaledVector(side,offset)
       const routePoint = track.at(distance)
       if (aerial) location.y = (photos.elevation(location.x,location.z) ?? location.y)+.2
       if (live) location.y = (probe(location.x,location.z,routePoint.y) ?? location.y)+.05
       if (authored) location.y = (terrain.ground(location.x,location.z) ?? location.y)+.05
-      cyclist.pedals.forEach(move => move(phase))
+      const turn = position(distance+12).sub(position(distance+3)).normalize().dot(side)
+      cyclist.pose(phase,-advanceWheel(0,distance),0,look,turn,effort,track.grade(distance))
       cyclist.body.position.copy(location)
       cyclist.body.rotation.set(Math.asin(direction.y),Math.atan2(-direction.x,-direction.z),0,'YXZ')
+    }
+    const draft = draftStrength(companions.pace-d)
+    draftWake.visible = draft > 0
+    canvas.dataset.drafting = draft > 0 ? 'active' : 'inactive'
+    if (draft > 0) {
+      const leader = pace.body.position
+      const flow = center.clone().sub(leader)
+      const length = flow.length()
+      draftWake.position.copy(leader).lerp(center,.5)
+      draftWake.position.y += .78
+      draftWake.quaternion.setFromUnitVectors(vec(0,1,0),flow.normalize())
+      draftWake.scale.y = length
+      draftMaterial.opacity = .38*draft
     }
     // Photoreal mode sits higher and further back: Google's capture is sharpest from above.
     camera.position.copy(center).addScaledVector(forward,live?(cinema?-7:-8.5):cinema?-4.7:-5.9)

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createCompanions,traceDistance} from './companions.js'
+import {createCompanions,draftStrength,paceFormationOffset,traceDistance} from './companions.js'
 import {advance,course} from './ride.js'
 
 const points = [[0,0,100],[0,.001,110]]
@@ -18,6 +18,25 @@ test('playback interpolates samples and stays at start and finish', () => {
   assert.equal(traceDistance(trace,15),(30+track.length)/2)
   assert.equal(traceDistance(trace,30),track.length)
   assert.equal(traceDistance([...trace.slice(0,2),{elapsedSeconds:10,distanceMeters:40},trace[2]],10),40)
+})
+
+test('draft strength is strongest close behind a partner and fades out beyond the wake', () => {
+  assert.equal(draftStrength(-1),0)
+  assert.equal(draftStrength(0),0)
+  assert.equal(draftStrength(.8),0)
+  assert.ok(draftStrength(1.4) > 0 && draftStrength(1.4) < 1)
+  assert.equal(draftStrength(2),1)
+  assert.equal(draftStrength(8),.5)
+  assert.equal(draftStrength(14),0)
+  assert.equal(draftStrength(NaN),0)
+})
+
+test('pace partners move from a side-by-side lane into a safe single-file draft', () => {
+  assert.equal(paceFormationOffset(-2),.65)
+  assert.equal(paceFormationOffset(0),.65)
+  assert.equal(paceFormationOffset(1.5),1.1)
+  assert.equal(paceFormationOffset(3),1.55)
+  assert.equal(paceFormationOffset(Infinity),.65)
 })
 
 test('trace lookup uses the selected route key and handles absent and invalid traces', async () => {
