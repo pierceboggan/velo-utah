@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "3d-tiles-renderer": "0.5.4",
-    "three": "0.187.0"
+    "three": "0.188.0"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
